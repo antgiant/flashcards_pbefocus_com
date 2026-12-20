@@ -1,0 +1,216 @@
+/* PBE Coach -- base layout. The per-site accent (--teal* tokens, accent bar, header lockup,
+   nav dots, buttons) comes from brand.css, a vendored copy of pbefocus.com/brand.css. */
+:root {
+  --ink: #071d26;
+  --navy: #073044;
+  --teal: #0f6370;
+  --teal-dark: #06404d;
+  --teal-soft: #d9eff0;
+  --teal-wash: #eefafa;
+  --paper: #fbfaf5;
+  --line: #b8d5d5;
+  --shadow: 0 10px 22px rgba(6, 40, 49, 0.18);
+  color-scheme: light dark;
+}
+
+* { box-sizing: border-box; }
+
+html { background: #f5f5f2; }
+
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: Arial, Helvetica, sans-serif;
+  background: linear-gradient(180deg, #ffffff 0%, var(--paper) 100%);
+}
+
+a { color: inherit; }
+
+.site-header {
+  background: rgba(255, 255, 255, 0.96);
+  border-bottom: 1px solid rgba(8, 74, 83, 0.12);
+}
+
+.header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2rem;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 1rem 1.5rem;
+}
+
+.primary-nav {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.primary-nav a {
+  border-radius: 8px;
+  padding: 0.55rem 0.8rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.primary-nav a:hover,
+.primary-nav a:focus-visible,
+.primary-nav .active {
+  background: var(--teal-soft);
+  outline: none;
+}
+
+main {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 0;
+}
+
+.mission-statement {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 252, 0.96);
+  box-shadow: var(--shadow);
+  padding: 1.75rem 2rem;
+  margin-bottom: 1.35rem;
+  text-align: center;
+}
+
+.mission-statement h1 {
+  margin: 0 0 0.85rem;
+  color: #060a0d;
+  font-size: 1.95rem;
+  line-height: 1.08;
+  text-transform: uppercase;
+}
+
+.mission-statement p {
+  max-width: 760px;
+  margin: 0 auto;
+  color: #153039;
+  font-size: 1.08rem;
+  line-height: 1.55;
+}
+
+.mission-statement p + p { margin-top: 0.85rem; }
+
+/* "In development" pill: text + icon, never colour alone. */
+.mission-statement .dev-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 1rem;
+  padding: 0.3rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--teal-soft);
+  color: var(--navy);
+  font-size: 0.85rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.panel {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(255, 255, 252, 0.98), rgba(232, 247, 246, 0.96));
+  box-shadow: var(--shadow);
+  padding: 1.5rem 1.75rem;
+  margin-bottom: 1.35rem;
+}
+
+.panel h2 {
+  margin: 0 0 0.75rem;
+  color: #060a0d;
+  font-size: 1.35rem;
+}
+
+.panel p { margin: 0; line-height: 1.55; color: #153039; }
+.panel p + p { margin-top: 0.75rem; }
+
+.btn {
+  display: inline-block;
+  margin-top: 1rem;
+  border: 0;
+  border-radius: 8px;
+  padding: 0.7rem 1.1rem;
+  background: var(--teal-dark);
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.btn:hover,
+.btn:focus-visible { outline: 3px solid color-mix(in srgb, var(--teal) 32%, transparent); }
+
+.site-footer {
+  max-width: 1080px;
+  margin: 1.3rem auto 0;
+  padding: 1.1rem 1.5rem 2rem;
+  border-top: 1px solid #d7dddd;
+  text-align: center;
+  color: #1f343b;
+}
+
+.site-footer nav {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.55rem 1rem;
+  margin-bottom: 0.8rem;
+}
+
+.site-footer p { margin: 0; }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #a0d8ef;
+    --navy: #2e7f91;
+    --teal: #63c7cf;
+    --teal-dark: #3ca8b2;
+    --teal-soft: #0f2b34;
+    --teal-wash: #0b2129;
+    --paper: #091117;
+    --line: #294a53;
+    --shadow: 0 12px 24px rgba(0, 0, 0, 0.45);
+  }
+
+  html { background: #060c10; }
+  body { background: linear-gradient(180deg, #0a1319 0%, #091117 100%); }
+
+  .site-header {
+    background: rgba(7, 16, 22, 0.94);
+    border-bottom: 1px solid rgba(99, 199, 207, 0.2);
+  }
+
+  .mission-statement { background: rgba(9, 23, 30, 0.94); }
+  .panel { background: rgba(9, 23, 30, 0.94); }
+
+  .mission-statement h1,
+  .mission-statement p,
+  .panel h2,
+  .panel p,
+  .dev-badge { color: #a0d8ef; }
+
+  .site-footer { color: #a0d8ef; border-top: 1px solid #29454e; }
+}
+
+@media (max-width: 640px) {
+  .header-inner { padding: 0.85rem 1rem; flex-direction: column; align-items: flex-start; gap: 0.6rem; }
+  .primary-nav { width: 100%; justify-content: flex-start; font-size: 0.93rem; }
+  .primary-nav a { padding: 0.5rem 0.68rem; }
+  main { padding: 1.2rem 0.9rem 0; }
+  .mission-statement { padding: 1.2rem 1.05rem; }
+  .mission-statement h1 { font-size: 1.45rem; }
+  .mission-statement p { font-size: 0.98rem; }
+  .panel { padding: 1.15rem; }
+}
