@@ -107,3 +107,42 @@ test("summarize counts levels and estimates test-day recall", () => {
   assert.equal(result.levels[0], 2);
   assert.ok(result.ready > 0 && result.ready < 34);
 });
+
+test("marking verses known: spread first checks, no pace used, studied cards untouched", async () => {
+  const { markKnown, unitsInRanges, recordPlacement } = await import("../assets/js/scheduler.js");
+  const { rangeCovers } = await import("../assets/js/deck.js");
+  const deck = buildDeck({ ranges: [{ book: "41-mark", chapter: 1 }, { book: "41-mark", chapter: 2 }], verseCounts, chapters, bookNames });
+  const plan = { cardTypes: "verses", versesPerWeek: 7, testDates: [] };
+  const studied = reviewCard(undefined, Rating.Again, addDays(now, -1), { fuzz: false });
+  const progress = { units: { "u:41-mark:1:1": { introduced: dayKey(addDays(now, -1)) } }, cards: { "v:41-mark:1:1": studied } };
+  const units = unitsInRanges(deck, [{ book: "41-mark", chapter: 1 }], rangeCovers).map((u) => u.key);
+  assert.equal(units.length, 3);
+  const result = markKnown(deck, progress, plan, units, now);
+  assert.equal(result.count, 2);
+  assert.ok(!result.cards["v:41-mark:1:1"]);
+  const dues = Object.values(result.cards).map((c) => dayKey(c.fsrs.due));
+  assert.deepEqual(dues, [dayKey(addDays(now, 3)), dayKey(addDays(now, 4))]);
+  assert.equal(result.cards["v:41-mark:1:2"].rung, 3);
+  assert.equal(levelOf(result.cards["v:41-mark:1:2"]), 2);
+  const merged = { units: { ...progress.units, ...result.units }, cards: { ...progress.cards, ...result.cards } };
+  assert.equal(newUnitsToday(plan, merged, now), 1);
+  assert.equal(buildSession(deck, merged, plan, now).queue.includes("v:41-mark:1:2"), false);
+  // A check: a miss records nothing, a recall counts as a strong review
+  assert.equal(recordPlacement(undefined, undefined, Rating.Again, now), null);
+  const checked = recordPlacement(undefined, undefined, Rating.Good, now, { isVerse: true });
+  assert.equal(checked.card.rung, 3);
+  assert.ok(checked.unit.known);
+  assert.ok(levelOf(checked.card) >= 3);
+});
+
+test("marked-known first checks stay before the next test", async () => {
+  const { markKnown } = await import("../assets/js/scheduler.js");
+  const deck = buildDeck({ ranges: [{ book: "41-mark", chapter: 1 }, { book: "41-mark", chapter: 2 }], verseCounts, chapters, bookNames });
+  const testDate = addDays(now, 5);
+  const result = markKnown(deck, { units: {}, cards: {} }, { cardTypes: "verses" }, deck.units.map((u) => u.key), now, { testDate });
+  for (const card of Object.values(result.cards)) assert.ok(new Date(card.fsrs.due) < startOfDayLocal(testDate));
+});
+
+function startOfDayLocal(d) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}

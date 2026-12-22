@@ -2,10 +2,10 @@
 // modules (deck.js, scheduler.js, grading.js, ladder.js, transfer.js).
 import * as db from "./db.js";
 import { loadCatalog, loadSeason, verseText, loadChapterText } from "./data.js";
-import { buildDeck, formatRanges, parseRanges } from "./deck.js";
+import { buildDeck, formatRanges, parseRanges, rangeCovers } from "./deck.js";
 import {
   Rating, buildSession, reviewCard, levelOf, LEVEL_NAMES, dayKey, addDays, nextTestDate, daysBetween,
-  unlockSteadyUnits, summarize, requeuePosition, recallChance,
+  unlockSteadyUnits, summarize, requeuePosition, recallChance, markKnown, unitsInRanges, recordPlacement,
 } from "./scheduler.js";
 import { gradeVerse, gradeBlanks, gradeAnswer, gradeButtons, suggestedButton } from "./grading.js";
 import { cueFor, nextRung, RUNG_NAMES, TOP_RUNG } from "./ladder.js";
@@ -18,7 +18,7 @@ import {
 import { encodeFrames, showFrames, scanFrames } from "./qr.js";
 import { seasonBlocks, seasonPeople, rangesForBlocks, refreshPlan, blocksToKeep, blockNames, builderSeasons, sameRanges } from "./shared-blocks.js";
 
-export const APP_VERSION = "0.2.1";
+export const APP_VERSION = "0.3.0";
 const QUIZ_URL = "https://quiz.pbefocus.com/";
 
 const DEFAULT_PLAN = {
@@ -376,7 +376,7 @@ function render() {
     else button.removeAttribute("aria-current");
   });
   document.body.classList.toggle("studying", state.tab === "study");
-  const renderers = { today: renderToday, study: renderStudy, cards: renderCards, progress: renderProgress, settings: renderSettings, setup: renderSetup };
+  const renderers = { today: renderToday, study: renderStudy, cards: renderCards, progress: renderProgress, settings: renderSettings, setup: renderSetup, known: renderKnown };
   (renderers[state.tab] || renderToday)();
   window.scrollTo(0, 0);
 }
@@ -413,10 +413,15 @@ function renderToday() {
         ${studiedToday ? `<li>${plural(studiedToday, "card")} studied today.</li>` : ""}
       </ul>
       ${!total && notStarted ? `<button class="secondary" data-action="more">Learn 2 more verses today</button>` : ""}
+      ${notStarted ? `<p class="small"><button class="link" data-action="known">Already memorized some verses? Add them</button></p>` : ""}
       <p class="muted small">Want a timed round? <a href="${QUIZ_URL}" target="_blank" rel="noopener">Practice test in Quiz</a>.</p>
     </section>`;
   view().querySelector("[data-action=start]")?.addEventListener("click", () => startSession(session));
   view().querySelector("[data-action=more]")?.addEventListener("click", () => learnMore());
+  view().querySelector("[data-action=known]")?.addEventListener("click", () => {
+    state.tab = "known";
+    render();
+  });
 }
 
 function learnMore() {
@@ -431,8 +436,10 @@ function learnMore() {
 
 // --- Study session ---
 
-function startSession(built, { practice = false, title = "" } = {}) {
+function startSession(built, { practice = false, placement = false, title = "" } = {}) {
   state.session = {
+    placement,
+    placed: 0,
     queue: [...built.queue],
     newUnits: new Set(built.newUnits || []),
     done: 0,
@@ -464,6 +471,10 @@ async function nextCard() {
   if (!session) return;
   stopListening();
   if (!session.queue.length) {
+    if (session.placement) {
+      finishPlacement();
+      return;
+    }
     if (session.practice) {
       state.session = null;
       state.tab = "cards";
@@ -481,8 +492,9 @@ async function nextCard() {
   const entry = state.progress.cards[card.id];
   session.step = {
     card,
-    phase: card.kind === "verse" && !entry?.fsrs && !session.practice ? "read" : "ask",
-    rung: card.kind === "verse" ? Number(entry?.rung) || 0 : null,
+    phase: card.kind === "verse" && !entry?.fsrs && !session.practice && !session.placement ? "read" : "ask",
+    // A check of verses learned elsewhere asks for the whole verse from memory
+    rung: card.kind === "verse" ? (session.placement ? TOP_RUNG : Number(entry?.rung) || 0) : null,
     text: null,
     answer: "",
     result: null,
@@ -583,6 +595,7 @@ function renderStudy() {
         <span class="small muted">${left} left</span>
       </div>
       ${session.practice ? `<p class="practice-note">Practice: ${esc(session.title)}. Doesn't change your schedule.</p>` : ""}
+      ${session.placement ? `<p class="practice-note">Checking verses you already know. A miss just means you'll learn that verse later. Stop any time: what you've checked is kept.</p>` : ""}
       <article class="card-face">
         <header class="card-head">
           <span class="ref">${esc(card.ref)}</span>
@@ -596,7 +609,7 @@ function renderStudy() {
     </section>`;
 
   const on = (action, fn) => view().querySelector(`[data-action=${action}]`)?.addEventListener("click", fn);
-  on("exit", () => (session.practice ? nextCardFinishPractice() : endSession(true)));
+  on("exit", () => (session.placement ? finishPlacement() : session.practice ? nextCardFinishPractice() : endSession(true)));
   on("hear", speakFront);
   on("read-done", () => {
     step.phase = "ask";
@@ -749,11 +762,31 @@ function answer(rating) {
   const { card } = step;
   const now = new Date();
   session.queue.shift();
+  if (session.placement) {
+    const current = plan();
+    const placed = recordPlacement(state.progress.cards[card.id], state.progress.units[card.unitKey], rating, now, {
+      testDate: nextTestDate(current.testDates, now),
+      isVerse: card.kind === "verse",
+    });
+    if (placed) {
+      state.progress.cards[card.id] = placed.card;
+      if (placed.unit) state.progress.units[card.unitKey] = placed.unit;
+      session.placed += 1;
+    }
+    const today = dayKey(now);
+    state.progress.days = { ...state.progress.days, [today]: (Number(state.progress.days?.[today]) || 0) + 1 };
+    saveProgress();
+    session.done += 1;
+    nextCard();
+    return;
+  }
   if (!session.practice) {
     const current = plan();
     const before = state.progress.cards[card.id];
     const after = reviewCard(before, rating, now, { testDate: nextTestDate(current.testDates, now) });
     if (card.kind === "verse") after.rung = rating === Rating.Again && step.result?.revealed ? Math.max(0, (Number(before?.rung) || 0) - 1) : nextRung(step.rung, rating);
+    // A verse marked as known has now had its first check
+    if (after.known === "marked") after.known = "checked";
     state.progress.cards[card.id] = after;
     const unit = state.progress.units[card.unitKey] || {};
     if (!unit.introduced) state.progress.units[card.unitKey] = { ...unit, introduced: dayKey(now) };
@@ -767,6 +800,144 @@ function answer(rating) {
     session.queue.splice(requeuePosition(session.queue.length), 0, card.id);
   }
   nextCard();
+}
+
+// --- Verses already memorized (learned away from Flash Cards) ---
+
+function finishPlacement() {
+  stopListening();
+  const session = state.session;
+  state.session = null;
+  rebuildDeck();
+  state.tab = "today";
+  render();
+  if (session) {
+    const missed = session.done - session.placed;
+    toast(`Checked ${plural(session.done, "card")}: ${session.placed} known${missed ? `, ${missed} to learn later` : ""}.`);
+  }
+}
+
+// The verses of the plan not started yet, by chapter
+function notStartedByChapter() {
+  const groups = new Map();
+  for (const unit of state.deck.units) {
+    if (!unit.verse) continue;
+    const key = `${unit.verse.bookId}:${unit.verse.chapter}`;
+    if (!groups.has(key)) {
+      groups.set(key, { key, bookId: unit.verse.bookId, chapter: unit.verse.chapter, title: `${bookName(unit.verse.bookId)} ${unit.verse.chapter}`, total: 0, open: [] });
+    }
+    const group = groups.get(key);
+    group.total += 1;
+    if (!state.progress.units?.[unit.key]?.introduced) group.open.push(unit.key);
+  }
+  return [...groups.values()];
+}
+
+// The not-started units the form picks: ticked chapters plus typed verse ranges
+function pickedKnownUnits(form, groups) {
+  const keys = new Set();
+  for (const box of form.querySelectorAll("input[name=known-ch]:checked")) {
+    groups.find((g) => g.key === box.value)?.open.forEach((key) => keys.add(key));
+  }
+  const typed = parseRanges(form.elements.namedItem("known-extra").value, state.catalog.bookNames);
+  for (const unit of unitsInRanges(state.deck, typed.ranges, rangeCovers)) {
+    if (!state.progress.units?.[unit.key]?.introduced) keys.add(unit.key);
+  }
+  return { keys: [...keys], unknown: typed.unknown };
+}
+
+// Cards a check would ask: the verse card, or in a questions-only plan the open questions
+function placementQueue(unitKeys) {
+  const current = plan();
+  const queue = [];
+  for (const key of unitKeys) {
+    const unit = state.deck.units.find((u) => u.key === key);
+    if (!unit) continue;
+    const cards = unit.cardIds.map((id) => state.deck.byId.get(id)).filter((c) => c && !state.progress.cards[c.id]?.fsrs);
+    const verse = cards.find((c) => c.kind === "verse");
+    if (verse) queue.push(verse.id);
+    else cards.filter((c) => c.tier <= (Number(current.questionsPerVerse) || Infinity)).forEach((c) => queue.push(c.id));
+  }
+  return queue;
+}
+
+function renderKnown() {
+  if (!state.deck) return renderSetup();
+  const groups = notStartedByChapter().filter((g) => g.open.length);
+  view().innerHTML = `
+    <section>
+      <h2>Verses you already know</h2>
+      <p>Memorized some of your verses before using Flash Cards? Pick them here, so they aren't taught again as new.</p>
+      ${
+        groups.length
+          ? `<form id="known" class="setup">
+        <fieldset>
+          <legend>Chapters you know</legend>
+          <div class="chapter-grid">${groups
+            .map((g) => `<label class="chip wide"><input type="checkbox" name="known-ch" value="${esc(g.key)}"><span>${esc(g.title)}${g.open.length < g.total ? ` (${g.open.length} not started)` : ""}</span></label>`)
+            .join("")}</div>
+          <label class="small">Or verses, like Mark 1:1-20; Mark 2:1-12
+            <input name="known-extra" placeholder="Mark 1:1-20">
+          </label>
+        </fieldset>
+        <p class="known-count" role="status" aria-live="polite"></p>
+        <p class="form-error" role="alert"></p>
+        <div class="actions wrap">
+          <button class="primary" type="button" data-action="check-known">Check me on them</button>
+          <button class="secondary" type="button" data-action="mark-known">Mark them as known</button>
+        </div>
+        <p class="small muted"><strong>Check me on them:</strong> say or type each verse from memory. Verses you get right count as known; any you miss stay to learn later. Stop any time and pick up later.</p>
+        <p class="small muted"><strong>Mark them as known:</strong> quickest. Each verse comes back once for a quick check from memory, a few a day over the next two weeks. A verse missed then goes back to learning.</p>
+      </form>`
+          : `<p>Every verse in this plan has already been started.</p>`
+      }
+      <button class="link" data-action="back">Back</button>
+    </section>`;
+  view().querySelector("[data-action=back]").addEventListener("click", () => {
+    state.tab = "today";
+    render();
+  });
+  const form = view().querySelector("#known");
+  if (!form) return;
+  const count = form.querySelector(".known-count");
+  const error = form.querySelector(".form-error");
+  const update = () => {
+    const { keys, unknown } = pickedKnownUnits(form, groups);
+    const minutes = Math.max(1, Math.round((keys.length * 45) / 60));
+    count.textContent = keys.length ? `${plural(keys.length, "verse")} picked. Checking them all takes about ${plural(minutes, "minute")}.` : "No verses picked yet.";
+    error.textContent = unknown.length ? `Couldn't read: ${unknown.join(", ")}.` : "";
+    return keys;
+  };
+  update();
+  form.addEventListener("input", update);
+  form.addEventListener("change", update);
+  form.querySelector("[data-action=check-known]").addEventListener("click", () => {
+    const keys = update();
+    const queue = placementQueue(keys);
+    if (!queue.length) {
+      error.textContent = "Pick the chapters or verses first.";
+      return;
+    }
+    startSession({ queue }, { placement: true, title: "verses you know" });
+  });
+  form.querySelector("[data-action=mark-known]").addEventListener("click", () => {
+    const keys = update();
+    if (!keys.length) {
+      error.textContent = "Pick the chapters or verses first.";
+      return;
+    }
+    if (!confirm(`Mark ${plural(keys.length, "verse")} as known? Each comes back once for a quick check over the next two weeks.`)) return;
+    const now = new Date();
+    const current = plan();
+    const result = markKnown(state.deck, state.progress, current, keys, now, { testDate: nextTestDate(current.testDates, now) });
+    state.progress.cards = { ...state.progress.cards, ...result.cards };
+    state.progress.units = { ...state.progress.units, ...result.units };
+    saveProgress();
+    rebuildDeck();
+    state.tab = "today";
+    render();
+    toast(`Marked ${plural(keys.length, "verse")} as known. Each comes back once for a quick check over the next two weeks.`);
+  });
 }
 
 // --- Cards (browse, star, flag, practice) ---
@@ -805,6 +976,7 @@ function renderCards(openKey = state.openGroup) {
     <section>
       <h2>Cards</h2>
       <p class="muted small">Tap a chapter to see its cards. Practice here doesn't change your schedule.</p>
+      <button class="secondary" data-action="known">Add verses I already know</button>
       ${starred.length ? `<button class="secondary" data-practice="starred">Practice ${plural(starred.length, "starred card")}</button>` : ""}
       <ul class="groups">
         ${groups
@@ -831,6 +1003,10 @@ function renderCards(openKey = state.openGroup) {
       renderCards();
     })
   );
+  view().querySelector("[data-action=known]")?.addEventListener("click", () => {
+    state.tab = "known";
+    render();
+  });
   view().querySelectorAll("[data-practice]").forEach((button) =>
     button.addEventListener("click", () => {
       const which = button.dataset.practice;
@@ -866,7 +1042,7 @@ function groupBody(group) {
           return `<li>
             <div class="card-line">
               <span class="ref small">${esc(card.ref)}</span>
-              <span class="level small">${esc(LEVEL_NAMES[levelOf(entry)])}</span>
+              <span class="level small">${esc(LEVEL_NAMES[levelOf(entry)])}${entry.known === "marked" ? " · marked known" : ""}</span>
               <button class="icon" data-mark="starred" data-card="${esc(card.id)}" aria-pressed="${entry.starred ? "true" : "false"}" aria-label="Star">${entry.starred ? "★" : "☆"}</button>
               <button class="icon" data-mark="flagged" data-card="${esc(card.id)}" aria-pressed="${entry.flagged ? "true" : "false"}" aria-label="Flag a wrong answer">${entry.flagged ? "⚑" : "⚐"}</button>
             </div>

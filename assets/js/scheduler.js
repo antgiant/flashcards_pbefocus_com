@@ -191,9 +191,10 @@ export function unlockSteadyUnits(deck, progress, plan) {
   return changed;
 }
 
+// Verses a learner already knew (marked or checked as known) don't use up the week's new verses
 export function unitsIntroducedSince(progress, sinceDate) {
   const since = dayKey(sinceDate);
-  return Object.values(progress.units || {}).filter((u) => u.introduced && u.introduced >= since).length;
+  return Object.values(progress.units || {}).filter((u) => u.introduced && !u.known && u.introduced >= since).length;
 }
 
 // New verses allowed today: a day's share of the weekly pace, never more than the week allows
@@ -201,7 +202,7 @@ export function newUnitsToday(plan, progress, now) {
   const perWeek = Math.max(0, Number(plan.versesPerWeek) || 0);
   if (!perWeek) return 0;
   const today = dayKey(now);
-  const introducedToday = Object.values(progress.units || {}).filter((u) => u.introduced === today).length;
+  const introducedToday = Object.values(progress.units || {}).filter((u) => u.introduced === today && !u.known).length;
   const lastWeek = unitsIntroducedSince(progress, addDays(now, -6));
   const daily = Math.ceil(perWeek / 7);
   const extra = progress.extraNew?.day === today ? Number(progress.extraNew.units) || 0 : 0;
@@ -269,6 +270,68 @@ export function buildSession(deck, progress, plan, now, { minutes = plan.session
     newCount,
     minutes: Math.max(1, Math.round(used / 60)),
   };
+}
+
+// --- Verses learned away from Flash Cards ---
+
+// Marked-known cards come back for their first check spread over these days, a few a day
+export const KNOWN_FIRST_CHECK_DAYS = [3, 16];
+const TOP_RUNG = 3;
+
+// The units (verses) that cover any of `ranges`, in study order
+export function unitsInRanges(deck, ranges, rangeCovers) {
+  return deck.units.filter(
+    (unit) => unit.verse && ranges.some((range) => rangeCovers(range, unit.verse.bookId, unit.verse.chapter, unit.verse.verse))
+  );
+}
+
+// "I already know these": each open card of these units that hasn't been studied gets a first
+// review as recalled (Good, not Easy, since nobody checked yet), with its first check spread over
+// the next two weeks instead of all on one day, and never after the next test. Verse cards start at
+// the top of the ladder (from memory). A miss at that check sends the card back to learning.
+// Returns { cards, units, count } to merge into progress; studied cards are left as they are.
+export function markKnown(deck, progress, plan, unitKeys, now, { testDate = null } = {}) {
+  const wanted = new Set(unitKeys);
+  const [first, last] = KNOWN_FIRST_CHECK_DAYS;
+  const span = last - first + 1;
+  const today = startOfDay(now);
+  const cards = {};
+  const units = {};
+  let count = 0;
+  for (const unit of deck.units) {
+    if (!wanted.has(unit.key)) continue;
+    for (const card of unitCards(unit, deck, progress, plan)) {
+      const existing = progress.cards?.[card.id];
+      if (existing?.fsrs) continue;
+      const entry = reviewCard(existing, Rating.Good, now, { testDate, fuzz: false });
+      let due = addDays(today, first + (count % span));
+      if (testDate && startOfDay(testDate) > today) {
+        const dayBefore = addDays(startOfDay(testDate), -1);
+        if (due > dayBefore) due = dayBefore > today ? dayBefore : addDays(today, 1);
+      }
+      entry.fsrs = { ...entry.fsrs, due: due.toISOString(), scheduled_days: daysBetween(now, due) };
+      entry.known = "marked";
+      if (card.kind === "verse") entry.rung = TOP_RUNG;
+      cards[card.id] = entry;
+      count += 1;
+    }
+    const unitProgress = progress.units?.[unit.key];
+    if (!unitProgress?.introduced) units[unit.key] = { ...unitProgress, introduced: dayKey(now), known: true };
+  }
+  return { cards, units, count };
+}
+
+// A check of a verse the learner says they know: recalled well counts as a strong first review
+// (Easy), recalled with slips as an ordinary one (Good), and a miss records nothing, so the verse
+// is simply learned later at the plan's pace. Returns { card, unit } or null for a miss.
+export function recordPlacement(entry, unitProgress, rating, now, { testDate = null, isVerse = true } = {}) {
+  if (rating === Rating.Again) return null;
+  const strong = rating === Rating.Good || rating === Rating.Easy;
+  const card = reviewCard(entry, strong ? Rating.Easy : Rating.Good, now, { testDate });
+  card.known = "checked";
+  if (isVerse) card.rung = strong ? TOP_RUNG : TOP_RUNG - 1;
+  const unit = unitProgress?.introduced ? null : { ...unitProgress, introduced: dayKey(now), known: true };
+  return { card, unit };
 }
 
 // Where a missed card goes back in the queue: a few cards later, so it is recalled again

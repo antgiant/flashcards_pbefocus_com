@@ -139,6 +139,8 @@ legend { font-weight: 800; padding: 0 0.3rem; }
 .chip { position: relative; }
 .chip input { position: absolute; opacity: 0; }
 .chip span { display: grid; place-items: center; min-width: 44px; min-height: 44px; border: 2px solid var(--line); border-radius: 10px; font-weight: 800; }
+.chip.wide span { padding: 0 0.8rem; }
+.known-count { font-weight: 700; margin: 0; }
 .chip input:checked + span { background: var(--teal-dark); border-color: var(--teal-dark); color: #fff; }
 .chip input:focus-visible + span { outline: 3px solid var(--teal); outline-offset: 2px; }
 .dates { display: flex; flex-wrap: wrap; gap: 0.5rem; }
