@@ -18,7 +18,7 @@ import {
 import { encodeFrames, showFrames, scanFrames } from "./qr.js";
 import { seasonBlocks, seasonPeople, rangesForBlocks, refreshPlan, blocksToKeep, blockNames, builderSeasons, sameRanges } from "./shared-blocks.js";
 
-export const APP_VERSION = "0.2.0";
+export const APP_VERSION = "0.2.1";
 const QUIZ_URL = "https://quiz.pbefocus.com/";
 
 const DEFAULT_PLAN = {
