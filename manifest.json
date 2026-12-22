@@ -1,7 +1,7 @@
 {
   "name": "PBE Flash Cards",
   "short_name": "PBE Flash Cards",
-  "description": "Flash cards for Pathfinder Bible Experience study. In development.",
+  "description": "Memorize the Pathfinder Bible Experience verses with spaced practice. In testing.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

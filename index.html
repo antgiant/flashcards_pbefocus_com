@@ -4,10 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="pbe-site" content="flashcards">
-    <meta name="description" content="PBE Flash Cards is a new, in-development part of PBEfocus.com for Pathfinder Bible Experience students and teams.">
+    <meta name="description" content="PBE Flash Cards: memorize the Pathfinder Bible Experience verses with spaced practice. In testing.">
+    <meta name="robots" content="noindex, nofollow">
     <title>PBE Flash Cards | PBEfocus.com</title>
     <link rel="stylesheet" href="assets/css/styles.css" />
     <link rel="stylesheet" href="assets/css/brand.css" />
+    <link rel="stylesheet" href="assets/css/app.css" />
     <link rel="manifest" href="manifest.json" />
     <link rel="icon" href="favicon.ico" sizes="48x48" />
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
@@ -16,6 +18,8 @@
     <meta name="theme-color" content="#160d29" media="(prefers-color-scheme: dark)" />
     <script src="https://pbefocus.com/rogue-sheep.js" defer></script>
     <script src="https://pbefocus.com/site-nav.js" defer></script>
+    <script src="assets/vendor/compromise.min.js" defer></script>
+    <script type="module" src="assets/js/gate.js"></script>
   </head>
   <body>
     <header class="site-header">
@@ -42,27 +46,31 @@
     </header>
 
     <main>
-      <section class="mission-statement">
-        <p class="dev-badge"><span aria-hidden="true">&#128679;</span> In development</p>
+      <section id="gate" class="panel gate" hidden>
+        <p class="dev-badge"><span aria-hidden="true">&#128679;</span> Testing</p>
         <h1>PBE Flash Cards</h1>
-        <p>
-          A new part of the PBEfocus.com family, built for Pathfinder Bible Experience students
-          and teams. It's still being built, so there's nothing to use here yet.
-        </p>
+        <p>Flash Cards is being tested. Enter the tester password to try it.</p>
+        <form>
+          <label for="gate-password">Tester password</label>
+          <input id="gate-password" type="password" autocomplete="current-password" required>
+          <button class="primary" type="submit">Open</button>
+        </form>
+        <p class="form-error" data-gate-message role="alert"></p>
+        <noscript><p>Flash Cards needs JavaScript turned on.</p></noscript>
       </section>
 
-      <section class="panel">
-        <h2>Coming soon</h2>
-        <p>
-          Like the other PBEfocus.com tools, Flash Cards will be free, and designed to work on your
-          phone as well as a computer. Check back soon, or follow along on the
-          <a href="https://github.com/antgiant/pbefocus.com/discussions">PBEfocus discussion board</a> to share what would help your team most.
-        </p>
-        <p>
-          In the meantime, the other PBEfocus.com tools are ready to use.
-        </p>
-        <a class="btn" href="https://pbefocus.com">Explore PBEfocus.com</a>
-      </section>
+      <div id="app" hidden>
+        <p class="test-note"><span aria-hidden="true">&#128679;</span> Testing version <span id="version"></span>. Progress is kept on this device.</p>
+        <div id="view" aria-live="polite"></div>
+        <nav class="tabbar" aria-label="Flash Cards">
+          <button data-tab="today"><span aria-hidden="true">&#9654;</span>Today</button>
+          <button data-tab="cards"><span aria-hidden="true">&#9638;</span>Cards</button>
+          <button data-tab="progress"><span aria-hidden="true">&#9650;</span>Progress</button>
+          <button data-tab="settings"><span aria-hidden="true">&#9881;</span>Settings</button>
+        </nav>
+      </div>
+      <p id="toast" class="toast" role="status" aria-live="polite" hidden></p>
+      <dialog id="dialog" aria-label="Move progress"></dialog>
     </main>
 
     <footer class="site-footer">

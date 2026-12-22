@@ -1,0 +1,294 @@
+// When each card comes back. FSRS (ts-fsrs, see licenses/) predicts how likely a card is to be
+// remembered and picks the next day; the PBE rules here sit on top of it:
+//   - new verses are introduced at the plan's pace (verses per week),
+//   - no review is put off past the next testing date, and the target recall rises from 90% to
+//     95% in the last two weeks before a test,
+//   - overdue cards come weakest first and a session stops at its time limit, so missed days
+//     spread out instead of piling up.
+// Pure: no DOM, no storage.
+import { fsrs, generatorParameters, createEmptyCard, Rating, State } from "../vendor/ts-fsrs.min.js";
+
+export { Rating, State };
+
+export const BASE_RETENTION = 0.9;
+export const TEST_RETENTION = 0.95;
+export const TEST_WINDOW_DAYS = 14;
+const DAY_MS = 86400000;
+// Rough seconds a card takes, for sizing a session
+export const SECONDS = { verse: 45, question: 15, custom: 15, newExtra: 20 };
+
+// --- Days (the learner's local calendar) ---
+
+export function dayKey(date) {
+  const d = new Date(date);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function parseDay(key) {
+  const [y, m, d] = String(key).split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+export function startOfDay(date) {
+  const d = new Date(date);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+export function addDays(date, days) {
+  const d = new Date(date);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, d.getHours(), d.getMinutes());
+}
+
+export function daysBetween(fromDate, toDate) {
+  return Math.round((startOfDay(toDate) - startOfDay(fromDate)) / DAY_MS);
+}
+
+// The next testing date that hasn't passed (a test today still counts)
+export function nextTestDate(testDates, now) {
+  const today = startOfDay(now);
+  const upcoming = (testDates || [])
+    .filter((key) => /^\d{4}-\d{2}-\d{2}$/.test(String(key)))
+    .map(parseDay)
+    .filter((date) => date >= today)
+    .sort((a, b) => a - b);
+  return upcoming[0] || null;
+}
+
+export function retentionFor(now, testDate) {
+  if (!testDate) return BASE_RETENTION;
+  const days = daysBetween(now, testDate);
+  return days >= 0 && days <= TEST_WINDOW_DAYS ? TEST_RETENTION : BASE_RETENTION;
+}
+
+// --- FSRS ---
+
+const schedulers = new Map();
+function schedulerFor(retention, fuzz) {
+  const key = `${retention}:${fuzz}`;
+  if (!schedulers.has(key)) {
+    schedulers.set(
+      key,
+      fsrs(
+        generatorParameters({
+          request_retention: retention,
+          enable_fuzz: fuzz,
+          maximum_interval: 365,
+          // Steps inside a session are handled by the study queue (a missed card comes back a few
+          // cards later until it is recalled), so FSRS only schedules whole days
+          learning_steps: [],
+          relearning_steps: [],
+        })
+      )
+    );
+  }
+  return schedulers.get(key);
+}
+
+function reviveCard(saved, now) {
+  if (!saved) return createEmptyCard(now);
+  return {
+    ...saved,
+    due: new Date(saved.due),
+    last_review: saved.last_review ? new Date(saved.last_review) : undefined,
+  };
+}
+
+function saveCard(card) {
+  return {
+    due: card.due.toISOString(),
+    stability: card.stability,
+    difficulty: card.difficulty,
+    scheduled_days: card.scheduled_days,
+    reps: card.reps,
+    lapses: card.lapses,
+    learning_steps: card.learning_steps || 0,
+    state: card.state,
+    last_review: card.last_review ? new Date(card.last_review).toISOString() : null,
+  };
+}
+
+// Records one answer. `entry` is the card's saved progress (or undefined for a new card);
+// returns the new entry. A review that would land after the next test is pulled in to the day
+// before it (or tomorrow when the test is that close).
+export function reviewCard(entry, rating, now, { testDate = null, fuzz = true } = {}) {
+  const f = schedulerFor(retentionFor(now, testDate), fuzz);
+  let next = f.next(reviveCard(entry?.fsrs, now), now, rating).card;
+  if (testDate && startOfDay(testDate) > startOfDay(now)) {
+    const dayBefore = addDays(startOfDay(testDate), -1);
+    const tomorrow = addDays(startOfDay(now), 1);
+    const latest = dayBefore > tomorrow ? dayBefore : tomorrow;
+    if (next.due > latest) {
+      next = { ...next, due: latest, scheduled_days: daysBetween(now, latest) };
+    }
+  }
+  return { ...(entry || {}), fsrs: saveCard(next), last: rating };
+}
+
+// Starred cards come back sooner: once their chance of recall drops below this
+export const STARRED_RECALL = 0.95;
+
+export function isDue(entry, now) {
+  if (!entry?.fsrs) return false;
+  if (new Date(entry.fsrs.due) < addDays(startOfDay(now), 1)) return true;
+  return Boolean(entry.starred) && recallChance(entry, now) < STARRED_RECALL;
+}
+
+// Chance (0 to 1) the card is remembered at `when`; 0 for a card never studied
+export function recallChance(entry, when) {
+  if (!entry?.fsrs) return 0;
+  const card = reviveCard(entry.fsrs, when);
+  if (card.state === State.New) return 0;
+  return schedulerFor(BASE_RETENTION, false).retrievability(card, when);
+}
+
+// The level shown to learners: 0 new, 1 just learned or missed, then 2 to 5 as the memory gets
+// stronger (stability: days until recall drops to 90%)
+export function levelOf(entry) {
+  const saved = entry?.fsrs;
+  if (!saved || saved.state === State.New) return 0;
+  if (saved.state !== State.Review || (entry.last === Rating.Again && saved.stability < 3)) return 1;
+  if (saved.stability < 3) return 2;
+  if (saved.stability < 10) return 3;
+  if (saved.stability < 30) return 4;
+  return 5;
+}
+
+export const LEVEL_NAMES = ["New", "Level 1", "Level 2", "Level 3", "Level 4", "Level 5"];
+
+// --- Units and the daily plan ---
+
+// How many tiers of a unit are open: tier 0 is the verse card, tiers 1 and up its questions.
+// `perVerse` 0 means every question at once.
+export function openTiers(unitProgress, plan) {
+  const per = Number(plan.questionsPerVerse) || 0;
+  if (plan.cardTypes === "verses") return 0;
+  if (!per) return Infinity;
+  return Number(unitProgress?.tiers) || per;
+}
+
+function unitCards(unit, deck, progress, plan) {
+  const tiers = openTiers(progress.units?.[unit.key], plan);
+  return unit.cardIds.map((id) => deck.byId.get(id)).filter((card) => card && card.tier <= tiers);
+}
+
+// Opens more questions in a unit once everything open in it is at level 3 or higher.
+// Returns the units whose tier count changed (to save), as { key: tiers }.
+export function unlockSteadyUnits(deck, progress, plan) {
+  const per = Number(plan.questionsPerVerse) || 0;
+  const changed = {};
+  if (plan.cardTypes === "verses" || !per) return changed;
+  for (const unit of deck.units) {
+    const unitProgress = progress.units?.[unit.key];
+    if (!unitProgress?.introduced) continue;
+    const tiers = openTiers(unitProgress, plan);
+    const maxTier = Math.max(...unit.cardIds.map((id) => deck.byId.get(id)?.tier ?? 0));
+    if (tiers >= maxTier) continue;
+    const open = unitCards(unit, deck, progress, plan);
+    if (open.length && open.every((card) => levelOf(progress.cards?.[card.id]) >= 3)) {
+      changed[unit.key] = tiers + per;
+    }
+  }
+  return changed;
+}
+
+export function unitsIntroducedSince(progress, sinceDate) {
+  const since = dayKey(sinceDate);
+  return Object.values(progress.units || {}).filter((u) => u.introduced && u.introduced >= since).length;
+}
+
+// New verses allowed today: a day's share of the weekly pace, never more than the week allows
+export function newUnitsToday(plan, progress, now) {
+  const perWeek = Math.max(0, Number(plan.versesPerWeek) || 0);
+  if (!perWeek) return 0;
+  const today = dayKey(now);
+  const introducedToday = Object.values(progress.units || {}).filter((u) => u.introduced === today).length;
+  const lastWeek = unitsIntroducedSince(progress, addDays(now, -6));
+  const daily = Math.ceil(perWeek / 7);
+  const extra = progress.extraNew?.day === today ? Number(progress.extraNew.units) || 0 : 0;
+  return Math.max(0, Math.min(daily - introducedToday, perWeek - lastWeek) + extra);
+}
+
+function secondsFor(card, isNew) {
+  return (SECONDS[card.kind] || 15) + (isNew ? SECONDS.newExtra : 0);
+}
+
+// Today's session: due cards weakest first, then cards newly opened in units already started,
+// then new units at the plan's pace, all within the time limit.
+// Returns { queue: [cardId], newUnits: [unitKey], dueCount, dueLeft, newCount, minutes }.
+export function buildSession(deck, progress, plan, now, { minutes = plan.sessionMinutes || 15 } = {}) {
+  const limit = minutes * 60;
+  const cardsProgress = progress.cards || {};
+  const due = [];
+  const opened = [];
+  for (const unit of deck.units) {
+    if (!progress.units?.[unit.key]?.introduced) continue;
+    for (const card of unitCards(unit, deck, progress, plan)) {
+      const entry = cardsProgress[card.id];
+      if (!entry?.fsrs) opened.push(card);
+      else if (isDue(entry, now)) due.push(card);
+    }
+  }
+  due.sort((a, b) => recallChance(cardsProgress[a.id], now) - recallChance(cardsProgress[b.id], now));
+
+  const queue = [];
+  let used = 0;
+  let dueTaken = 0;
+  for (const card of due) {
+    if (used >= limit) break;
+    queue.push(card.id);
+    used += secondsFor(card, false);
+    dueTaken += 1;
+  }
+  let newCount = 0;
+  for (const card of opened) {
+    if (used >= limit) break;
+    queue.push(card.id);
+    used += secondsFor(card, true);
+    newCount += 1;
+  }
+  const newUnits = [];
+  let budget = newUnitsToday(plan, progress, now);
+  for (const unit of deck.units) {
+    if (budget <= 0 || used >= limit) break;
+    if (progress.units?.[unit.key]?.introduced) continue;
+    const cards = unitCards(unit, deck, progress, plan);
+    if (!cards.length) continue;
+    newUnits.push(unit.key);
+    for (const card of cards) {
+      queue.push(card.id);
+      used += secondsFor(card, true);
+      newCount += 1;
+    }
+    budget -= 1;
+  }
+  return {
+    queue,
+    newUnits,
+    dueCount: due.length,
+    dueLeft: due.length - dueTaken,
+    newCount,
+    minutes: Math.max(1, Math.round(used / 60)),
+  };
+}
+
+// Where a missed card goes back in the queue: a few cards later, so it is recalled again
+// before the session ends (successive relearning)
+export function requeuePosition(queueLength, gap = 3) {
+  return Math.min(queueLength, gap);
+}
+
+// Level counts and a test-readiness estimate for a set of cards
+export function summarize(cards, progress, testDate) {
+  const levels = [0, 0, 0, 0, 0, 0];
+  let chanceSum = 0;
+  for (const card of cards) {
+    const entry = progress.cards?.[card.id];
+    levels[levelOf(entry)] += 1;
+    if (testDate) chanceSum += recallChance(entry, testDate);
+  }
+  return {
+    levels,
+    total: cards.length,
+    ready: testDate && cards.length ? Math.round((chanceSum / cards.length) * 100) : null,
+  };
+}
