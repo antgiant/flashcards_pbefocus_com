@@ -135,6 +135,7 @@ fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 0.8rem 1
 legend { font-weight: 800; padding: 0 0.3rem; }
 .book-name { margin: 0.4rem 0 0.2rem; font-weight: 800; }
 .chapter-grid { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.block-list { display: grid; gap: 0.2rem; }
 .chip { position: relative; }
 .chip input { position: absolute; opacity: 0; }
 .chip span { display: grid; place-items: center; min-width: 44px; min-height: 44px; border: 2px solid var(--line); border-radius: 10px; font-weight: 800; }

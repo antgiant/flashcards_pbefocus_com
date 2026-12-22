@@ -16,8 +16,9 @@ import {
   encodePlan, decodePlan,
 } from "./transfer.js";
 import { encodeFrames, showFrames, scanFrames } from "./qr.js";
+import { seasonBlocks, seasonPeople, rangesForBlocks, refreshPlan, blocksToKeep, blockNames, builderSeasons, sameRanges } from "./shared-blocks.js";
 
-export const APP_VERSION = "0.1.1";
+export const APP_VERSION = "0.2.0";
 const QUIZ_URL = "https://quiz.pbefocus.com/";
 
 const DEFAULT_PLAN = {
@@ -46,6 +47,10 @@ const state = {
   tab: "today",
   session: null,
   message: "",
+  teams: null, // the shared team and block list (assets/js/teams/client.js), once it loads
+  shared: null, // its latest contents
+  sharedSettled: false, // false while it's still finding the list kept for every PBEfocus.com site
+  sharedFailed: false,
 };
 
 const view = () => document.getElementById("view");
@@ -172,6 +177,136 @@ export async function start() {
   }
   render();
   registerWorker();
+  startSharedTeams();
+}
+
+// --- Shared blocks and teams (the same list on every PBEfocus.com site) ---
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.onload = resolve;
+    script.onerror = () => reject(new Error(`Couldn't load ${src}`));
+    document.head.append(script);
+  });
+}
+
+async function startSharedTeams() {
+  try {
+    if (!globalThis.Y?.Doc) await loadScript("assets/vendor/yjs-bundle.min.js");
+    const { connectTeams } = await import("./teams/client.js");
+    state.teams = connectTeams();
+    state.teams.subscribe((shared, status) => onSharedChange(shared, status !== "connecting"));
+  } catch {
+    state.sharedFailed = true;
+    if (state.tab === "setup") fillBlocksArea();
+  }
+}
+
+// Plans that follow blocks take the blocks' new chapters. Progress is kept by card, so nothing
+// learned is lost when chapters come or go.
+async function onSharedChange(shared, settled) {
+  state.shared = shared;
+  state.sharedSettled = settled;
+  let changed = false;
+  let current = false;
+  state.plans = state.plans.map((p) => {
+    const updated = refreshPlan(p, shared, { settled });
+    if (!updated) return p;
+    changed = true;
+    if (p.id === state.planId) current = true;
+    return updated;
+  });
+  if (changed) await savePlans().catch(() => {});
+  if (current && !state.session) {
+    rebuildDeck();
+    if (state.tab === "today" || state.tab === "progress") render();
+  }
+  if (state.tab === "setup") fillBlocksArea();
+}
+
+function openSharedBuilder(kind, yearId) {
+  if (!state.teams) return;
+  import("./teams/builders.js").then(({ openBlocksBuilder, openTeamBuilder }) => {
+    import("./teams/seasons.js").then(({ SEASONS }) => {
+      const seasons = builderSeasons(SEASONS, yearId);
+      if (kind === "blocks") openBlocksBuilder({ teams: state.teams, seasons });
+      else openTeamBuilder({ teams: state.teams, seasons });
+    });
+  });
+}
+
+// The Blocks part of the plan form: pick blocks (or a person, which picks their blocks) and the
+// chapter boxes follow. Picking chapters by hand still works, as a quick start with no blocks.
+function fillBlocksArea() {
+  const form = view().querySelector("#setup");
+  const area = form?.querySelector("[data-blocks]");
+  const draft = state.setupDraft;
+  if (!area || !draft) return;
+  const yearId = form.elements.namedItem("yearId").value;
+  const blocks = seasonBlocks(state.shared, yearId);
+  const people = seasonPeople(state.shared, yearId);
+  const picked = new Set(draft.blockIds || []);
+  const buttons = state.teams
+    ? `<div class="actions wrap"><button type="button" class="secondary" data-builder="blocks">Edit blocks</button><button type="button" class="secondary" data-builder="teams">Edit teams</button></div>`
+    : "";
+  let body;
+  if (state.sharedFailed) body = `<p class="small muted">Blocks and teams couldn't load. Pick chapters below.</p>`;
+  else if (!state.shared || (!state.sharedSettled && !blocks.length)) body = `<p class="small muted">Looking for your blocks…</p>`;
+  else if (!blocks.length) body = `<p class="small muted">No blocks for this season yet. Blocks you make here or on Quiz, Score or Coach show up on every PBEfocus.com site. Or just pick chapters below.</p>`;
+  else
+    body = `
+      ${
+        people.length
+          ? `<label>Who's studying
+              <select data-person><option value="">Pick blocks yourself</option>${people
+                .map((p) => `<option value="${esc(p.key)}" ${p.blockIds.length === picked.size && p.blockIds.every((id) => picked.has(id)) ? "selected" : ""}>${esc(p.label)}</option>`)
+                .join("")}</select>
+            </label>`
+          : ""
+      }
+      <div class="block-list">${blocks
+        .map((b) => `<label class="radio"><input type="checkbox" name="block" value="${esc(b.id)}" ${picked.has(b.id) ? "checked" : ""}> ${esc(b.name)}</label>`)
+        .join("")}</div>
+      <p class="small muted">Picking blocks fills in their chapters. If the blocks change on any PBEfocus.com site, this plan follows them.</p>`;
+  area.innerHTML = `<legend>Blocks</legend>${body}${buttons}`;
+  area.querySelectorAll("[data-builder]").forEach((button) =>
+    button.addEventListener("click", () => openSharedBuilder(button.dataset.builder, yearId))
+  );
+  const person = area.querySelector("[data-person]");
+  person?.addEventListener("change", () => {
+    const chosen = people.find((p) => p.key === person.value);
+    if (!chosen) return;
+    area.querySelectorAll("input[name=block]").forEach((box) => {
+      box.checked = chosen.blockIds.includes(box.value);
+    });
+    applyBlocks(form, chosen.blockIds);
+  });
+  area.querySelectorAll("input[name=block]").forEach((box) =>
+    box.addEventListener("change", () => {
+      if (person) person.value = "";
+      applyBlocks(form, [...area.querySelectorAll("input[name=block]:checked")].map((b) => b.value));
+    })
+  );
+}
+
+// The blocks in order, primary first when they came from a person
+function applyBlocks(form, blockIds) {
+  const draft = state.setupDraft;
+  const previousNames = blockNames(state.shared, draft.blockIds || []).join(" and ");
+  draft.blockIds = blockIds;
+  if (!blockIds.length) return;
+  const ranges = rangesForBlocks(state.shared, blockIds);
+  const whole = new Set(ranges.filter((r) => r.from == null).map((r) => `${r.book}:${r.chapter}`));
+  form.querySelectorAll("input[name=ch]").forEach((box) => {
+    box.checked = whole.has(box.value);
+  });
+  form.elements.namedItem("extra").value = formatRanges(ranges.filter((r) => r.from != null), state.catalog.bookNames);
+  const name = form.elements.namedItem("name");
+  if (!name.value.trim() || name.value === DEFAULT_PLAN.name || name.value === previousNames) {
+    name.value = blockNames(state.shared, blockIds).join(" and ").slice(0, 60);
+  }
 }
 
 function registerWorker() {
@@ -802,12 +937,12 @@ function renderSetup() {
   view().innerHTML = `
     <section>
       <h2>${editing ? "Edit study plan" : "Set up a study plan"}</h2>
-      <p class="small muted">Team and block picks from the other PBEfocus.com sites will show here once the shared team settings are live. For now, pick chapters by hand.</p>
       <form id="setup" class="setup">
         <label>Plan name <input name="name" maxlength="60" value="${esc(draft.name)}" placeholder="For example: Block 2 or Mark 1-4"></label>
         <label>Season
           <select name="yearId">${state.catalog.years.map((y) => `<option ${y === draft.yearId ? "selected" : ""}>${esc(y)}</option>`).join("")}</select>
         </label>
+        <fieldset data-blocks></fieldset>
         <fieldset>
           <legend>Chapters</legend>
           ${
@@ -872,11 +1007,13 @@ function renderSetup() {
     view().querySelector("[data-pace]").textContent = n ? `About ${Math.ceil(n / 7)} new ${Math.ceil(n / 7) === 1 ? "verse" : "verses"} a day, plus reviews.` : "";
   };
   pace();
+  fillBlocksArea();
   f("versesPerWeek").addEventListener("input", pace);
   f("yearId").addEventListener("change", () => {
     // Chapters belong to a season, so a new season starts the chapter picks over
     draft.yearId = f("yearId").value;
     draft.ranges = [];
+    draft.blockIds = [];
     renderSetup();
   });
   form.querySelectorAll("[data-all]").forEach((button) =>
@@ -912,8 +1049,16 @@ function renderSetup() {
       return;
     }
     const { forId, ...base } = draft;
+    // Blocks are kept only while the chapters are still exactly the blocks', so a hand edit stops
+    // following them. Before the list has loaded, an unchanged plan keeps the blocks it had.
+    const blockIds = state.shared
+      ? blocksToKeep(state.shared, draft.blockIds || [], ranges)
+      : editing && sameRanges(ranges, editing.ranges)
+        ? editing.blockIds || []
+        : [];
     const saved = {
       ...base,
+      blockIds,
       name: f("name").value.trim() || "My study plan",
       yearId: f("yearId").value,
       ranges,

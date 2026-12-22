@@ -1,7 +1,7 @@
 // Offline support: the app files are saved on install and served from the network when it's
 // there (so updates show up right away) and from the saved copy when it isn't. Questions and
 // verse text are kept by the app itself in IndexedDB. Bump VERSION when the file list changes.
-const VERSION = "flashcards-0.1.1";
+const VERSION = "flashcards-0.2.0";
 const FILES = [
   "./",
   "index.html",
@@ -10,6 +10,7 @@ const FILES = [
   "assets/css/styles.css",
   "assets/css/brand.css",
   "assets/css/app.css",
+  "assets/css/pbe-builders.css",
   "assets/site-mark.svg",
   "assets/site-mark-dark.svg",
   "assets/favicon.svg",
@@ -25,6 +26,13 @@ const FILES = [
   "assets/js/speech.js",
   "assets/js/transfer.js",
   "assets/js/qr.js",
+  "assets/js/shared-blocks.js",
+  "assets/js/teams/model.js",
+  "assets/js/teams/ydoc.js",
+  "assets/js/teams/client.js",
+  "assets/js/teams/drafts.js",
+  "assets/js/teams/builders.js",
+  "assets/js/teams/seasons.js",
   "assets/js/quiz/answer-grader.js",
   "assets/js/quiz/answer-match.js",
   "assets/js/quiz/blank-engine.js",
@@ -34,6 +42,7 @@ const FILES = [
   "assets/vendor/compromise.min.js",
   "assets/vendor/spelling.js",
   "assets/vendor/ts-fsrs.min.js",
+  "assets/vendor/yjs-bundle.min.js",
 ];
 
 self.addEventListener("install", (event) => {

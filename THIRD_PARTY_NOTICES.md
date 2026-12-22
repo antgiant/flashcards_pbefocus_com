@@ -11,6 +11,7 @@ PBE Quiz site (same owner) under `assets/js/quiz/`.
 | double-metaphone, jaro-winkler, stemmer | 2.0.1, 0.2.8, 2.0.1 | MIT | `assets/vendor/spelling.js` | `licenses/spelling/` |
 | [jsQR](https://github.com/cozmo/jsQR) | 1.4.0 | Apache-2.0 | `assets/vendor/jsQR.js` | `licenses/jsqr/LICENSE` |
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) | 1.4.4 | MIT | `assets/vendor/qrcode-generator.js` | `licenses/qrcode-generator/LICENSE` |
+| [Yjs](https://github.com/yjs/yjs) with [lib0](https://github.com/dmonad/lib0) and [y-indexeddb](https://github.com/yjs/y-indexeddb) | 13.6 | MIT | `assets/vendor/yjs-bundle.min.js` (the same build Score Keeper uses) | `licenses/yjs/`, `licenses/lib0/`, `licenses/y-indexeddb/` |
 
 `ts-fsrs.min.js` was built with:
 
@@ -21,3 +22,6 @@ npx esbuild entry.mjs --bundle --format=esm --minify --legal-comments=none --out
 
 compromise, spelling.js, jsQR and qrcode-generator are copied unchanged from the Quiz and Score sites.
 jsQR and qrcode-generator are loaded only when moving progress by QR code.
+
+The Yjs build and `assets/js/teams/` are copied from the pbefocus.com repo by `scripts/sync-teams.mjs` there.
+They keep the team and block list shared with the other PBEfocus.com sites, and load after the app starts.

@@ -39,3 +39,14 @@ flip `flashcards`'s `live` to `true` in `pbefocus.com/site-nav.js` and redeploy 
 in the `pbefocus.com` repo and run `node scripts/sync-brand.mjs` there. `index.html` sets
 `<html data-site="flashcards">` (violet accent). The header lockup mark, favicons and PWA icons are in
 `assets/` (`site-mark*.svg`, `favicon.svg`, `icon-*.png`, `apple-touch-icon.png`, root `favicon.ico`).
+
+## Shared blocks and teams
+
+`assets/js/teams/`, `assets/css/pbe-builders.css` and `assets/vendor/yjs-bundle.min.js` are **vendored
+copies** from `pbefocus.com/shared/` -- do not edit them here. Change them there and run
+`node scripts/sync-teams.mjs`. They keep one team and block list on the device for every PBEfocus.com
+site, through a hidden page on pbefocus.com. `assets/js/shared-blocks.js` holds Flash Cards' own rules: a
+study plan can follow blocks (`plan.blockIds`, primary first), its chapters then follow the blocks when
+they change on any site, and a plan picked by hand (the quick start) has no blocks. Never drop a plan's
+chapters because the list is still loading or a block is missing. Plan share links (`#plan=`) don't carry
+`blockIds`, since the blocks live on the coach's devices.
