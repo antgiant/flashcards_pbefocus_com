@@ -17,7 +17,7 @@ import {
 } from "./transfer.js";
 import { encodeFrames, showFrames, scanFrames } from "./qr.js";
 
-export const APP_VERSION = "0.1.0";
+export const APP_VERSION = "0.1.1";
 const QUIZ_URL = "https://quiz.pbefocus.com/";
 
 const DEFAULT_PLAN = {

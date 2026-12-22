@@ -1,25 +1,11 @@
-// Testing gate. While Flash Cards is being tested, the app opens only after the tester password.
-// This only keeps casual visitors out: the site is public, so the check runs in the browser and
-// is not real security. To change the password, put the SHA-256 of "pbe-flashcards:" + the new
-// password in PASSWORD_HASH (testers then enter it once more). To open the site to everyone,
-// set OPEN to true.
+// Testing gate. While Flash Cards is being tested, the app opens only for testers. The tester
+// pass is shared by every PBEfocus.com testing site: tester-gate.js is a copy of
+// pbefocus.com/tester-gate.js (change it there, then copy it here). A right password here, or on
+// any other testing site, is remembered, and every testing site then shows in the site menu.
+// To open Flash Cards to everyone, set OPEN to true.
+import { isTester, unlock } from "./tester-gate.js";
+
 const OPEN = false;
-const PASSWORD_HASH = "0f47639e5e556a33b54655f29458a69f7ed47e00478a733b23e32ae1261ddd5d";
-const SALT = "pbe-flashcards:";
-const KEY = "pbe-flashcards:tester";
-
-async function sha256(text) {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function remembered() {
-  try {
-    return localStorage.getItem(KEY) === PASSWORD_HASH;
-  } catch {
-    return false;
-  }
-}
 
 async function start() {
   document.getElementById("gate").hidden = true;
@@ -28,7 +14,7 @@ async function start() {
   app.start();
 }
 
-if (OPEN || remembered()) {
+if (OPEN || isTester()) {
   start();
 } else {
   const gate = document.getElementById("gate");
@@ -39,17 +25,11 @@ if (OPEN || remembered()) {
   input.focus();
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const hash = await sha256(SALT + input.value.trim().toLowerCase());
-    if (hash !== PASSWORD_HASH) {
-      message.textContent = "That password isn't right. Ask the person who invited you to test.";
-      input.select();
+    if (await unlock(input.value)) {
+      start();
       return;
     }
-    try {
-      localStorage.setItem(KEY, hash);
-    } catch {
-      // Private browsing: asks again next visit
-    }
-    start();
+    message.textContent = "That password isn't right. Ask the person who invited you to test.";
+    input.select();
   });
 }

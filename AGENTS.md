@@ -7,6 +7,8 @@ in testing behind a password (`assets/js/gate.js`). See `README.md` for how it w
 
 - Keep the rules in pure modules (`deck.js`, `scheduler.js`, `grading.js`, `ladder.js`,
   `transfer.js`: no DOM, no storage) with tests in `tests/`; run `npm test` before committing.
+- `assets/js/tester-gate.js` is a copy of `pbefocus.com/tester-gate.js` (the shared tester pass). Change it
+  there, then copy it here.
 - `assets/js/quiz/` holds unchanged copies of Quiz's modules (only the `../vendor/` import paths
   differ). Change them in the Quiz repo first, then copy them here.
 - Learner progress stays on the device. Never send study data, typed or spoken answers, or names

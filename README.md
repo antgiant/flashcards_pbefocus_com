@@ -2,8 +2,9 @@
 
 Flash Cards is the memorization part of the [PBEfocus.com](https://pbefocus.com) family, for
 Pathfinder Bible Experience students and teams. Served at https://flashcards.pbefocus.com via
-GitHub Pages (`CNAME`). **In testing**: the app opens only after the tester password
-(`assets/js/gate.js`), the page asks search engines not to index it, and the shared site menu
+GitHub Pages (`CNAME`). **In testing**: the app opens only after the shared tester password
+(`assets/js/gate.js` with `tester-gate.js`, a copy of `pbefocus.com/tester-gate.js`; a right password on
+any PBEfocus.com testing site is remembered on all of them), the page asks search engines not to index it, and the shared site menu
 still hides it (`live: false` in `pbefocus.com/site-nav.js`).
 
 Static HTML/CSS/JS, no build step, no backend. Preview with `python3 -m http.server` and open

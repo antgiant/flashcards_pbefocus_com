@@ -1,7 +1,7 @@
 // Offline support: the app files are saved on install and served from the network when it's
 // there (so updates show up right away) and from the saved copy when it isn't. Questions and
 // verse text are kept by the app itself in IndexedDB. Bump VERSION when the file list changes.
-const VERSION = "flashcards-0.1.0";
+const VERSION = "flashcards-0.1.1";
 const FILES = [
   "./",
   "index.html",
@@ -14,6 +14,7 @@ const FILES = [
   "assets/site-mark-dark.svg",
   "assets/favicon.svg",
   "assets/js/gate.js",
+  "assets/js/tester-gate.js",
   "assets/js/app.js",
   "assets/js/db.js",
   "assets/js/data.js",
