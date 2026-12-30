@@ -37,9 +37,9 @@ export function placeChoices(data, yearId, now = new Date()) {
 }
 
 // The (up to four) tests that lead from a place: its area test, its conference test, its union's
-// test and the division finals, soonest first, each [{ level, date }]. Tests that have passed or
-// aren't posted are left out. Division finals are included only when the file has just one, since
-// the file doesn't say which division a union belongs to.
+// test and its division's finals, soonest first, each [{ level, date }]. Tests that have passed or
+// aren't posted are left out. If the file doesn't name the place's division, the finals are used
+// only when there is just one.
 export function datesForPlace(data, yearId, place, now = new Date()) {
   if (!seasonMatches(data, yearId)) return [];
   const events = upcoming(data, now);
@@ -47,7 +47,9 @@ export function datesForPlace(data, yearId, place, now = new Date()) {
   const mine = events.filter((e) => String(e.host || "").trim() === place && (e.level === "area" || e.level === "conference"));
   if (!mine.length) return [];
   const union = mine.map(unionOf).find(Boolean);
-  const divisions = events.filter((e) => e.level === "division");
+  // The conference list says which division a place is in; without it, a lone division finals is used
+  const listed = (data.conferences || []).find((c) => c.name === place && (!union || c.union === union));
+  const divisions = events.filter((e) => e.level === "division" && (!listed?.division || e.division === listed.division));
   const picks = [
     ["area", first(mine.filter((e) => e.level === "area"))],
     ["conference", first(mine.filter((e) => e.level === "conference"))],

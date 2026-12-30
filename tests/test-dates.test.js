@@ -48,4 +48,15 @@ test("tests that have passed or aren't posted are left out, and two divisions ar
   const two = { ...data, events: [...data.events, { level: "division", host: "TED Finals", date: "2027-04-10" }] };
   assert.deepEqual(datesForPlace(two, "2026-2027", "Oregon Conference", today).map((d) => d.level), ["area", "conference", "union"]);
   assert.deepEqual(datesForPlace(data, "2026-2027", "Nowhere Conference", today), []);
+  // With the division named in the conference list, each place gets its own division's finals
+  const named = {
+    ...two,
+    conferences: [{ name: "Oregon Conference", union: "North Pacific Union", division: "NAD" }, { name: "Paris Conference", union: "Franco-Belgian Union", division: "TED" }],
+    events: [
+      ...two.events.map((e) => (e.level === "division" && e.host.startsWith("North") ? { ...e, division: "NAD" } : e)).map((e) => (e.host === "TED Finals" ? { ...e, division: "TED" } : e)),
+      { level: "area", host: "Paris Conference", union: "Franco-Belgian Union", date: "2027-02-01" },
+    ],
+  };
+  assert.deepEqual(datesForPlace(named, "2026-2027", "Oregon Conference", today).at(-1), { level: "division", date: "2027-04-23" });
+  assert.deepEqual(datesForPlace(named, "2026-2027", "Paris Conference", today).at(-1), { level: "division", date: "2027-04-10" });
 });
