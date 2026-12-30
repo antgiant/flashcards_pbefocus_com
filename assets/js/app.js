@@ -16,10 +16,10 @@ import {
   encodePlan, decodePlan,
 } from "./transfer.js";
 import { encodeFrames, showFrames, scanFrames } from "./qr.js";
-import { suggestedDates } from "./test-dates.js";
+import { suggestedDates, groupedByLocation } from "./test-dates.js";
 import { seasonBlocks, seasonPeople, rangesForBlocks, refreshPlan, blocksToKeep, blockNames, builderSeasons, sameRanges } from "./shared-blocks.js";
 
-export const APP_VERSION = "0.6.0";
+export const APP_VERSION = "0.6.1";
 const QUIZ_URL = "https://quiz.pbefocus.com/";
 
 const DEFAULT_PLAN = {
@@ -1295,11 +1295,17 @@ function renderSetup() {
     const list = suggestedDates(data, f("yearId").value, new Date());
     if (!list.length || !form.isConnected) return;
     const select = f("suggest");
-    for (const item of list) {
-      const option = document.createElement("option");
-      option.value = item.date;
-      option.textContent = `${day(item.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })} · ${item.host}${item.level ? ` (${item.level})` : ""}`;
-      select.append(option);
+    // By place, so a learner finds their own conference: a group for each union, then the division finals
+    for (const { group, items } of groupedByLocation(list)) {
+      const section = document.createElement("optgroup");
+      section.label = group;
+      for (const item of items) {
+        const option = document.createElement("option");
+        option.value = item.date;
+        option.textContent = `${item.host}${item.level ? ` (${item.level})` : ""} · ${day(item.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+        section.append(option);
+      }
+      select.append(section);
     }
     form.querySelector("[data-suggest]").hidden = false;
     form.querySelector("[data-suggest-note]").hidden = false;
