@@ -20,3 +20,8 @@
 .pbe-builder-primary:hover { background: var(--brand-fill-hover, #000); }
 .pbe-builder-danger { margin-right: auto; }
 .pbe-builder .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.pbe-builder-chapters { border: 1px solid var(--line, #ccc); border-radius: 10px; padding: 8px 12px; }
+.pbe-builder-chapters summary { cursor: pointer; font-weight: 600; min-height: 40px; display: flex; align-items: center; }
+.pbe-builder-bookname { margin: 10px 0 4px; font-weight: 600; }
+.pbe-builder-chapter-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.pbe-builder-chip { display: inline-flex; align-items: center; gap: 4px; min-width: 52px; min-height: 40px; padding: 0 8px; border: 1px solid var(--line, #ccc); border-radius: 8px; cursor: pointer; }

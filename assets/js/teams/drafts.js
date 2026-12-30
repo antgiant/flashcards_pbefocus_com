@@ -60,6 +60,38 @@ export function suggestSplit(chapters, count) {
   return groups;
 }
 
+// The season's chapters that are in some block (whole or in part), in season order
+export function includedChapters(draft, option) {
+  const placed = new Set(draft.blocks.flatMap((b) => b.ranges.map((r) => `${r.book}:${r.chapter}`)));
+  return seasonChapters(option).filter((c) => placed.has(`${c.book}:${c.chapter}`));
+}
+
+// Spreads only the chapters that are in a block across the blocks, evenly, whole chapters in order.
+// Chapters left out of every block stay out, so a block set can cover only part of the season.
+// Ranges for chapter 0 (the commentary) go away, as they do for a split of the whole season.
+export function splitIncluded(draft, option) {
+  const groups = suggestSplit(includedChapters(draft, option), draft.blocks.length);
+  return { ...draft, blocks: draft.blocks.map((b, i) => ({ ...b, ranges: groups[i] || [] })) };
+}
+
+// Takes a range out of its block. The chapter is then in no block (unless another range of it is).
+export function removeRange(draft, block, index) {
+  const blocks = draft.blocks.map((b) => ({ ...b, ranges: [...b.ranges] }));
+  blocks[block].ranges.splice(index, 1);
+  return { ...draft, blocks };
+}
+
+// Puts a whole chapter in the block with the fewest verses, or takes every range of it out of the blocks
+export function setChapterIncluded(draft, option, book, chapter, included) {
+  const blocks = draft.blocks.map((b) => ({ ...b, ranges: b.ranges.filter((r) => !(r.book === book && r.chapter === chapter)) }));
+  if (included && blocks.length) {
+    const total = (b) => b.ranges.reduce((n, r) => n + verseCount(r, option.books), 0);
+    const target = blocks.reduce((best, b) => (total(b) < total(best) ? b : best), blocks[0]);
+    target.ranges.push({ book, chapter });
+  }
+  return { ...draft, blocks };
+}
+
 // Splits one range in two at `verse` (the second part starts there), for moving part of a chapter
 export function splitRange(range, verse, books) {
   const from = range.from ?? 1;

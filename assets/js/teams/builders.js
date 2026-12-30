@@ -9,7 +9,7 @@
 
 import { blocksOf, describeRanges, teamsOf, remove } from "./model.js";
 import {
-  blocksDraft, resizeBlocks, moveRange, splitRange, verseCount, suggestSplit, seasonChapters,
+  blocksDraft, resizeBlocks, moveRange, removeRange, splitRange, verseCount, splitIncluded, includedChapters, setChapterIncluded, seasonChapters,
   applyBlocksDraft, teamDraft, applyTeamDraft,
 } from "./drafts.js";
 
@@ -21,7 +21,14 @@ export const ENGLISH = {
   season: "Season",
   block_count: "Number of blocks",
   split_for_me: "Split for me",
-  blocks_hint: "Split for me keeps each chapter whole and evens out the verses. Move a chapter with its menu, or split it at a verse to move part of it.",
+  blocks_hint: "Split for me keeps each chapter whole and evens out the verses of the chapters you've included. Move a chapter with its menu, or split it at a verse to move part of it.",
+  chapters_title: "Chapters in blocks",
+  chapters_hint: "Uncheck the chapters you don't need. They stay out of every block, and Split for me spreads only the checked chapters.",
+  chapters_all: "All",
+  chapters_none: "None",
+  chapters_book_all: "All of {{book}}",
+  chapters_book_none: "None of {{book}}",
+  not_in_block: "Not in any block",
   block_name_label: "Name of block {{number}}",
   block_default_name: "Block {{number}}",
   verse_total: "{{count}} verses",
@@ -30,7 +37,7 @@ export const ENGLISH = {
   split_verse_label: "Split at verse",
   split: "Split",
   split_at_verse: "Split at a verse",
-  unplaced: "Not in any block: {{list}}. Split for me puts every chapter in a block.",
+  unplaced: "Not in any block: {{list}}.",
   cancel: "Cancel",
   save_blocks: "Save blocks",
   team: "Team",
@@ -108,8 +115,44 @@ export function openBlocksBuilder({ teams, seasons, onSaved, text = englishText 
   if (!option) return openDialog(text("blocks_title"), (body, close) => body.replaceChildren(h("p", {}, text("no_seasons")), h("div", { className: "pbe-builder-actions" }, h("button", { type: "button", onclick: close }, text("cancel")))));
   let draft = blocksDraft(teams.state, option, 6, (n) => text("block_default_name", { number: n }));
   let splitAt = null; // { block, index } of the range whose split box is open
+  let chaptersOpen = false; // whether the chapter list is unfolded
 
   return openDialog(text("blocks_title"), (body, close) => {
+    // Which chapters of the season are in blocks. Unchecking one takes it out of every block, so a set of
+    // blocks can cover only part of the season.
+    const chapterPicker = () => {
+      const bookName = bookNameFrom(option);
+      const inBlocks = new Set(includedChapters(draft, option).map((c) => `${c.book}:${c.chapter}`));
+      const byBook = new Map();
+      for (const c of seasonChapters(option)) {
+        if (!byBook.has(c.book)) byBook.set(c.book, []);
+        byBook.get(c.book).push(c);
+      }
+      const setMany = (list, included) => {
+        for (const c of list) draft = setChapterIncluded(draft, option, c.book, c.chapter, included);
+        render();
+      };
+      const all = [...byBook.values()].flat();
+      return h("details", { className: "pbe-builder-chapters", open: chaptersOpen || null, ontoggle: (e) => { chaptersOpen = Boolean(e.target.open); } },
+        h("summary", {}, `${text("chapters_title")} (${inBlocks.size}/${all.length})`),
+        h("p", { className: "pbe-builder-hint" }, text("chapters_hint")),
+        h("div", { className: "pbe-builder-row" },
+          h("button", { type: "button", onclick: () => setMany(all.filter((c) => !inBlocks.has(`${c.book}:${c.chapter}`)), true) }, text("chapters_all")),
+          h("button", { type: "button", onclick: () => setMany(all, false) }, text("chapters_none"))),
+        [...byBook].map(([book, list]) =>
+          h("div", { className: "pbe-builder-book" },
+            h("p", { className: "pbe-builder-bookname" }, bookName(book), " ",
+              h("button", { type: "button", className: "pbe-builder-link", "aria-label": text("chapters_book_all", { book: bookName(book) }), onclick: () => setMany(list.filter((c) => !inBlocks.has(`${c.book}:${c.chapter}`)), true) }, text("chapters_all")),
+              h("button", { type: "button", className: "pbe-builder-link", "aria-label": text("chapters_book_none", { book: bookName(book) }), onclick: () => setMany(list, false) }, text("chapters_none"))),
+            h("div", { className: "pbe-builder-chapter-grid" },
+              list.map((c) =>
+                h("label", { className: "pbe-builder-chip" },
+                  h("input", { type: "checkbox", checked: inBlocks.has(`${c.book}:${c.chapter}`) || null, "aria-label": rangeLabel({ book: c.book, chapter: c.chapter }, bookName),
+                    onchange: (e) => { draft = setChapterIncluded(draft, option, c.book, c.chapter, Boolean(e.target.checked)); render(); } }),
+                  h("span", {}, String(c.chapter)))))))
+      );
+    };
+
     const render = () => {
       const bookName = bookNameFrom(option);
       const total = (b) => b.ranges.reduce((n, r) => n + verseCount(r, option.books), 0);
@@ -126,11 +169,11 @@ export function openBlocksBuilder({ teams, seasons, onSaved, text = englishText 
             h("input", { type: "number", min: "1", max: "20", value: String(draft.blocks.length), className: "pbe-builder-count",
               onchange: (e) => { draft = resizeBlocks(draft, Number(e.target.value), (n) => text("block_default_name", { number: n })); render(); } })),
           h("button", { type: "button", onclick: () => {
-            const groups = suggestSplit(seasonChapters(option), draft.blocks.length);
-            draft = { ...draft, blocks: draft.blocks.map((b, i) => ({ ...b, ranges: groups[i] })) };
+            draft = splitIncluded(draft, option);
             render();
           } }, text("split_for_me"))),
         h("p", { className: "pbe-builder-hint" }, text("blocks_hint")),
+        chapterPicker(),
         h("ol", { className: "pbe-builder-blocks" },
           draft.blocks.map((block, bi) =>
             h("li", { className: "pbe-builder-block" },
@@ -144,8 +187,9 @@ export function openBlocksBuilder({ teams, seasons, onSaved, text = englishText 
                   h("li", { className: "pbe-builder-range" },
                     h("span", {}, rangeLabel(range, bookName)),
                     h("label", {},
-                      h("select", { "aria-label": text("move_label", { range: rangeLabel(range, bookName) }), onchange: (e) => { draft = moveRange(draft, bi, ri, Number(e.target.value)); render(); } },
-                        draft.blocks.map((b, i) => h("option", { value: String(i), selected: i === bi }, b.name || text("block_default_name", { number: i + 1 }))))),
+                      h("select", { "aria-label": text("move_label", { range: rangeLabel(range, bookName) }), onchange: (e) => { const to = Number(e.target.value); draft = to < 0 ? removeRange(draft, bi, ri) : moveRange(draft, bi, ri, to); render(); } },
+                        draft.blocks.map((b, i) => h("option", { value: String(i), selected: i === bi }, b.name || text("block_default_name", { number: i + 1 }))),
+                        h("option", { value: "-1" }, text("not_in_block")))),
                     splitAt?.block === bi && splitAt?.index === ri
                       ? h("span", {},
                           h("input", { type: "number", min: "2", className: "pbe-builder-count", "aria-label": text("split_verse_label"), id: "pbe-split-verse" }),
