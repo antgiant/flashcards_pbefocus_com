@@ -16,10 +16,10 @@ import {
   encodePlan, decodePlan,
 } from "./transfer.js";
 import { encodeFrames, showFrames, scanFrames } from "./qr.js";
-import { suggestedDates, groupedByLocation } from "./test-dates.js";
+import { placeChoices, datesForPlace } from "./test-dates.js";
 import { seasonBlocks, seasonPeople, rangesForBlocks, refreshPlan, blocksToKeep, blockNames, builderSeasons, sameRanges } from "./shared-blocks.js";
 
-export const APP_VERSION = "0.6.1";
+export const APP_VERSION = "0.6.2";
 const QUIZ_URL = "https://quiz.pbefocus.com/";
 
 const DEFAULT_PLAN = {
@@ -179,6 +179,16 @@ export async function start() {
       await loadPlanData();
     } catch {
       toast("The season's questions couldn't load. Showing what's saved.");
+    }
+  }
+  // A plan that was being set up when the page closed opens again where it was left
+  const unfinished = readSavedDraft();
+  if (unfinished) {
+    if (unfinished.forId && !state.plans.some((p) => p.id === unfinished.forId)) clearSavedDraft();
+    else {
+      state.editPlanId = unfinished.forId;
+      state.tab = "setup";
+      toast("Picked up your plan setup where you left off.");
     }
   }
   render();
@@ -1108,11 +1118,37 @@ function renderProgress() {
 
 // --- Setup (new plan or edit) ---
 
+const TEST_SLOTS = [0, 1, 2, 3];
+
+// A plan being set up is kept on this device as it is typed, so a reload picks up where the learner
+// left off. It holds only the form's choices, never study data, and goes when the plan is saved.
+const DRAFT_KEY = "pbe-flashcards-setup-draft";
+function readSavedDraft() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DRAFT_KEY));
+    return saved && typeof saved === "object" && saved.fields ? saved : null;
+  } catch {
+    return null;
+  }
+}
+function clearSavedDraft() {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // storage can be off; the form still works
+  }
+}
+
 function renderSetup() {
   if (!state.catalog) return;
   const editing = state.editPlanId ? state.plans.find((p) => p.id === state.editPlanId) : null;
   if (!state.setupDraft || state.setupDraft.forId !== (editing?.id || null)) {
     state.setupDraft = editing ? { ...editing, forId: editing.id } : { ...DEFAULT_PLAN, yearId: state.catalog.years[0], forId: null };
+    const saved = readSavedDraft();
+    if (saved && saved.forId === (editing?.id || null)) {
+      state.setupDraft = { ...state.setupDraft, ...saved.fields, forId: saved.forId };
+      state.setupTouched = saved.touched || null;
+    } else state.setupTouched = null;
   }
   const draft = state.setupDraft;
   state.tab = "setup";
@@ -1136,13 +1172,12 @@ function renderSetup() {
         <fieldset class="first-test">
           <legend>First test</legend>
           <p class="small muted">When is your first test? Flash Cards uses it to set your pace so you finish with time to spare. Not known yet? Leave it blank and add it later.</p>
-          <label>First testing date <input type="date" name="test0" value="${esc(draft.testDates[0] || "")}"></label>
-          <label class="small" data-suggest hidden>Or pick a posted date
-            <select name="suggest"><option value="">Choose a date…</option></select>
+          <label data-suggest hidden>Your conference
+            <select name="suggest"><option value="">Choose to fill in the dates…</option></select>
           </label>
-          <p class="small muted" data-suggest-note hidden>Dates are from the PBEfocus.com <a href="https://pbefocus.com/dates.html" target="_blank" rel="noopener">competition dates</a> page. Check with your conference before you rely on one.</p>
-          <label class="small">Later testing dates (up to 2 more)</label>
-          <div class="dates">${[1, 2].map((i) => `<input type="date" name="test${i}" value="${esc(draft.testDates[i] || "")}" aria-label="Testing date ${i + 1}">`).join("")}</div>
+          <p class="small muted" data-suggest-note hidden>Choosing your conference fills in its area and conference tests, your union's test and the division finals, when they are posted. They come from the PBEfocus.com <a href="https://pbefocus.com/dates.html" target="_blank" rel="noopener">competition dates</a> page. Check with your conference before you rely on one.</p>
+          <label class="small">Testing dates (up to four: area, conference, union, division). The soonest is the first test.</label>
+          <div class="dates">${[0, 1, 2, 3].map((i) => `<input type="date" name="test${i}" value="${esc(draft.testDates[i] || "")}" aria-label="Testing date ${i + 1}">`).join("")}</div>
           <label>Spare days before the finish (optional) <input type="number" name="bufferDays" min="0" max="28" value="${esc(bufferDaysFor(draft))}"></label>
           <p class="pace-summary" data-summary role="status" aria-live="polite"></p>
         </fieldset>
@@ -1228,7 +1263,7 @@ function renderSetup() {
   f("versesPerWeek").addEventListener("input", pace);
 
   // --- The first test drives the pace ---
-  const touched = { pace: false, minutes: false, mode: Boolean(editing) };
+  const touched = { pace: false, minutes: false, mode: Boolean(editing), ...state.setupTouched };
   const modeRadios = [...form.querySelectorAll("input[name=mode]")];
   const steadyRadio = modeRadios.find((r) => r.value === "steady");
   const adaptiveRadio = modeRadios.find((r) => r.value === "adaptive");
@@ -1247,7 +1282,7 @@ function renderSetup() {
   ];
   const refreshPlanHints = () => {
     const now = new Date();
-    const test = nextTestDate([0, 1, 2].map((i) => f(`test${i}`).value).filter(Boolean), now);
+    const test = nextTestDate(TEST_SLOTS.map((i) => f(`test${i}`).value).filter(Boolean), now);
     const total = versesInScope(selectedRanges(), state.catalog.verseCounts).length;
     const buffer = bufferDaysFor({ bufferDays: f("bufferDays").value });
     const p = test && total ? planPace({ totalVerses: total, now, testDate: test, bufferDays: buffer }) : null;
@@ -1282,36 +1317,64 @@ function renderSetup() {
       f("sessionMinutes").value = String(options.find((m) => m >= minutes * 1.5) || options[options.length - 1]);
     }
   };
+  const saveSetupDraft = () => {
+    const fields = {
+      name: f("name").value,
+      yearId: f("yearId").value,
+      ranges: selectedRanges(),
+      blockIds: state.setupDraft?.blockIds || [],
+      cardTypes: f("cardTypes").value,
+      questionsPerVerse: Number(f("questionsPerVerse").value) || DEFAULT_PLAN.questionsPerVerse,
+      versesPerWeek: Number(f("versesPerWeek").value) || DEFAULT_PLAN.versesPerWeek,
+      mode: chosenMode(),
+      bufferDays: f("bufferDays").value,
+      validateDays: f("validateDays").value,
+      shuffle: f("shuffle").checked,
+      knownDays: f("knownDays").value,
+      testDates: TEST_SLOTS.map((i) => f(`test${i}`).value).filter(Boolean),
+      answerStyle: f("answerStyle").value,
+      grades: Number(f("grades").value),
+      sessionMinutes: Number(f("sessionMinutes").value),
+    };
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ forId: state.setupDraft?.forId ?? null, fields, touched, savedAt: Date.now() }));
+    } catch {
+      // storage can be off; the form still works
+    }
+  };
   const onFormChange = (event) => {
     const name = event.target?.name;
     if (name === "versesPerWeek") touched.pace = true;
     if (name === "sessionMinutes") touched.minutes = true;
     if (name === "mode") touched.mode = true;
     refreshPlanHints();
+    saveSetupDraft();
   };
   form.addEventListener("input", onFormChange);
   form.addEventListener("change", onFormChange);
   const fillSuggestions = (data) => {
-    const list = suggestedDates(data, f("yearId").value, new Date());
+    const list = placeChoices(data, f("yearId").value, new Date());
     if (!list.length || !form.isConnected) return;
     const select = f("suggest");
     // By place, so a learner finds their own conference: a group for each union, then the division finals
-    for (const { group, items } of groupedByLocation(list)) {
+    for (const { union, places } of list) {
       const section = document.createElement("optgroup");
-      section.label = group;
-      for (const item of items) {
-        const option = document.createElement("option");
-        option.value = item.date;
-        option.textContent = `${item.host}${item.level ? ` (${item.level})` : ""} · ${day(item.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
-        section.append(option);
-      }
+      section.label = union;
+      for (const place of places) section.append(new Option(place, place));
       select.append(section);
     }
     form.querySelector("[data-suggest]").hidden = false;
     form.querySelector("[data-suggest-note]").hidden = false;
   };
   f("suggest").addEventListener("change", () => {
-    if (f("suggest").value) f("test0").value = f("suggest").value;
+    if (f("suggest").value) {
+      // Fill the tests that lead from this place, soonest first, over any dates already there
+      const found = datesForPlace(state.competitions, f("yearId").value, f("suggest").value, new Date());
+      TEST_SLOTS.forEach((i, n) => {
+        f(`test${i}`).value = found[n]?.date || "";
+      });
+      saveSetupDraft();
+    }
     refreshPlanHints();
   });
   if (state.competitions !== undefined) fillSuggestions(state.competitions);
@@ -1341,6 +1404,7 @@ function renderSetup() {
   view().querySelector("[data-action=cancel]")?.addEventListener("click", () => {
     state.editPlanId = null;
     state.setupDraft = null;
+    clearSavedDraft();
     state.tab = plan() ? "settings" : "setup";
     render();
   });
@@ -1361,7 +1425,7 @@ function renderSetup() {
       error.textContent = "Pick at least one chapter.";
       return;
     }
-    if (chosenMode() === "steady" && !nextTestDate([0, 1, 2].map((i) => f(`test${i}`).value).filter(Boolean), new Date())) {
+    if (chosenMode() === "steady" && !nextTestDate(TEST_SLOTS.map((i) => f(`test${i}`).value).filter(Boolean), new Date())) {
       error.textContent = "A steady plan needs a first testing date that hasn't passed.";
       return;
     }
@@ -1387,7 +1451,7 @@ function renderSetup() {
       validateDays: validateDaysFor({ validateDays: f("validateDays").value }),
       shuffle: f("shuffle").checked,
       knownDays: knownDaysFor({ knownDays: f("knownDays").value }),
-      testDates: [0, 1, 2].map((i) => f(`test${i}`).value).filter(Boolean).sort(),
+      testDates: TEST_SLOTS.map((i) => f(`test${i}`).value).filter(Boolean).sort(),
       answerStyle: f("answerStyle").value,
       grades: Number(f("grades").value),
       sessionMinutes: Number(f("sessionMinutes").value),
@@ -1402,6 +1466,7 @@ function renderSetup() {
     }
     state.editPlanId = null;
     state.setupDraft = null;
+    clearSavedDraft();
     await savePlans();
     try {
       await loadPlanData();

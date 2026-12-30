@@ -84,6 +84,11 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+// replaceChildren would write a skipped `cond && h(...)` as the text "false", so drop those first
+function fill(body, ...children) {
+  body.replaceChildren(...children.flat().filter((child) => child != null && child !== false));
+}
+
 function openDialog(title, build) {
   const dialog = h("dialog", { className: "pbe-builder", "aria-labelledby": "pbe-builder-title" });
   const body = h("div", { className: "pbe-builder-body" });
@@ -159,7 +164,7 @@ export function openBlocksBuilder({ teams, seasons, onSaved, text = englishText 
       const placed = new Set(draft.blocks.flatMap((b) => b.ranges.filter((r) => r.from == null).map((r) => `${r.book}:${r.chapter}`)));
       const unplaced = seasonChapters(option).filter((c) => !placed.has(`${c.book}:${c.chapter}`) && !draft.blocks.some((b) => b.ranges.some((r) => r.book === c.book && r.chapter === c.chapter)));
 
-      body.replaceChildren(
+      fill(body,
         h("div", { className: "pbe-builder-row" },
           seasons.length > 1 &&
             h("label", {}, `${text("season")} `,
@@ -246,7 +251,7 @@ export function openTeamBuilder({ teams, seasons, people = [], teamId = null, on
           } }, text("remove")));
       };
 
-      body.replaceChildren(
+      fill(body,
         list.length > 0 &&
           h("div", { className: "pbe-builder-row" },
             h("label", {}, `${text("team")} `,
