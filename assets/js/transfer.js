@@ -175,7 +175,7 @@ export async function decodeSet(text) {
 }
 
 // A plan shared without any progress: what to study and how, so a coach can set up a learner
-const PLAN_FIELDS = ["name", "yearId", "ranges", "cardTypes", "questionsPerVerse", "versesPerWeek", "testDates", "answerStyle", "grades", "sessionMinutes"];
+const PLAN_FIELDS = ["name", "yearId", "ranges", "cardTypes", "questionsPerVerse", "versesPerWeek", "testDates", "answerStyle", "grades", "sessionMinutes", "shuffle", "knownDays"];
 
 export async function encodePlan(plan) {
   const data = { schema: PLAN_SCHEMA };

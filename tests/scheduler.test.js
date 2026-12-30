@@ -146,3 +146,42 @@ test("marked-known first checks stay before the next test", async () => {
 function startOfDayLocal(d) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
+
+test("the known-verse window is the plan's days, 16 by default, kept between 3 and 60", async () => {
+  const { markKnown, knownDaysFor } = await import("../assets/js/scheduler.js");
+  assert.equal(knownDaysFor({}), 16);
+  assert.equal(knownDaysFor({ knownDays: "7" }), 7);
+  assert.equal(knownDaysFor({ knownDays: 1 }), 3);
+  assert.equal(knownDaysFor({ knownDays: 500 }), 60);
+  assert.equal(knownDaysFor({ knownDays: "abc" }), 16);
+  const deck = buildDeck({ ranges: [{ book: "41-mark", chapter: 1 }], verseCounts, chapters, bookNames });
+  const keys = deck.units.filter((u) => u.verse).map((u) => u.key);
+  const dueDays = (knownDays) => {
+    const { cards } = markKnown(deck, { units: {}, cards: {} }, { cardTypes: "verses", knownDays }, keys, now);
+    return Object.values(cards).map((c) => Math.round((new Date(dayKey(c.fsrs.due)) - new Date(dayKey(now))) / 86400000));
+  };
+  assert.ok(dueDays(5).every((d) => d >= 3 && d <= 5), "a short window keeps every first check within it");
+  assert.ok(dueDays(30).every((d) => d >= 3 && d <= 30));
+  assert.ok(Math.max(...dueDays(40)) > 16 || deck.units.length < 14, "a longer window reaches later days");
+  assert.ok(dueDays(3).every((d) => d === 3), "3 days puts them all on day 3");
+});
+
+test("shuffle mixes the order of review cards but not which ones are chosen", async () => {
+  const { shuffleInPlace } = await import("../assets/js/scheduler.js");
+  const deck = buildDeck({ ranges: [{ book: "41-mark", chapter: 1 }, { book: "41-mark", chapter: 2 }], verseCounts, chapters, bookNames });
+  const verseUnits = deck.units.filter((u) => u.verse);
+  const progress = {
+    units: Object.fromEntries(verseUnits.map((u) => [u.key, { introduced: dayKey(addDays(now, -10)) }])),
+    cards: Object.fromEntries(verseUnits.map((u) => [`v:${u.verse.bookId}:${u.verse.chapter}:${u.verse.verse}`, reviewCard(undefined, Rating.Good, addDays(now, -10), { fuzz: false })])),
+  };
+  const plain = buildSession(deck, progress, { cardTypes: "verses", versesPerWeek: 7 }, now);
+  assert.ok(plain.queue.length >= 5, "there are enough due verses to tell an order from a shuffle");
+  const reversed = () => 0; // always picks the first slot: a fixed, different order
+  const mixed = buildSession(deck, progress, { cardTypes: "verses", versesPerWeek: 7, shuffle: true }, now, { rng: reversed });
+  assert.deepEqual([...mixed.queue].sort(), [...plain.queue].sort(), "the same cards");
+  assert.notDeepEqual(mixed.queue, plain.queue, "in another order");
+  assert.deepEqual(buildSession(deck, progress, { cardTypes: "verses", versesPerWeek: 7 }, now).queue, plain.queue, "no shuffle keeps the same order every time");
+  const list = [1, 2, 3, 4, 5];
+  shuffleInPlace(list, () => 0.99);
+  assert.deepEqual(list, [1, 2, 3, 4, 5], "a high roll leaves each card where it is");
+});

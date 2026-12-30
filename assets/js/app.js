@@ -5,7 +5,7 @@ import { loadCatalog, loadSeason, verseText, loadChapterText } from "./data.js";
 import { buildDeck, formatRanges, parseRanges, rangeCovers } from "./deck.js";
 import {
   Rating, buildSession, reviewCard, levelOf, LEVEL_NAMES, dayKey, addDays, nextTestDate, daysBetween,
-  unlockSteadyUnits, summarize, requeuePosition, recallChance, markKnown, unitsInRanges, recordPlacement,
+  unlockSteadyUnits, summarize, requeuePosition, recallChance, markKnown, knownDaysFor, unitsInRanges, recordPlacement,
 } from "./scheduler.js";
 import { gradeVerse, gradeBlanks, gradeAnswer, gradeButtons, suggestedButton } from "./grading.js";
 import { cueFor, nextRung, RUNG_NAMES, TOP_RUNG } from "./ladder.js";
@@ -18,7 +18,7 @@ import {
 import { encodeFrames, showFrames, scanFrames } from "./qr.js";
 import { seasonBlocks, seasonPeople, rangesForBlocks, refreshPlan, blocksToKeep, blockNames, builderSeasons, sameRanges } from "./shared-blocks.js";
 
-export const APP_VERSION = "0.4.0";
+export const APP_VERSION = "0.5.0";
 const QUIZ_URL = "https://quiz.pbefocus.com/";
 
 const DEFAULT_PLAN = {
@@ -31,6 +31,8 @@ const DEFAULT_PLAN = {
   answerStyle: "speak",
   grades: 2,
   sessionMinutes: 15,
+  shuffle: false,
+  knownDays: 16,
   setIds: [],
 };
 
@@ -887,7 +889,7 @@ function renderKnown() {
           <button class="secondary" type="button" data-action="mark-known">Mark them as known</button>
         </div>
         <p class="small muted"><strong>Check me on them:</strong> say or type each verse from memory. Verses you get right count as known; any you miss stay to learn later. Stop any time and pick up later.</p>
-        <p class="small muted"><strong>Mark them as known:</strong> quickest. Each verse comes back once for a quick check from memory, a few a day over the next two weeks. A verse missed then goes back to learning.</p>
+        <p class="small muted"><strong>Mark them as known:</strong> quickest. Each verse comes back once for a quick check from memory, a few a day over the next ${plural(knownDaysFor(plan()), "day")}. A verse missed then goes back to learning. You can change this in the plan's settings.</p>
       </form>`
           : `<p>Every verse in this plan has already been started.</p>`
       }
@@ -926,7 +928,7 @@ function renderKnown() {
       error.textContent = "Pick the chapters or verses first.";
       return;
     }
-    if (!confirm(`Mark ${plural(keys.length, "verse")} as known? Each comes back once for a quick check over the next two weeks.`)) return;
+    if (!confirm(`Mark ${plural(keys.length, "verse")} as known? Each comes back once for a quick check over the next ${plural(knownDaysFor(plan()), "day")}.`)) return;
     const now = new Date();
     const current = plan();
     const result = markKnown(state.deck, state.progress, current, keys, now, { testDate: nextTestDate(current.testDates, now) });
@@ -936,7 +938,7 @@ function renderKnown() {
     rebuildDeck();
     state.tab = "today";
     render();
-    toast(`Marked ${plural(keys.length, "verse")} as known. Each comes back once for a quick check over the next two weeks.`);
+    toast(`Marked ${plural(keys.length, "verse")} as known. Each comes back once for a quick check over the next ${plural(knownDaysFor(current), "day")}.`);
   });
 }
 
@@ -1154,6 +1156,9 @@ function renderSetup() {
           <legend>Pace and testing</legend>
           <label>New verses a week <input type="number" name="versesPerWeek" min="1" max="200" value="${esc(draft.versesPerWeek)}"></label>
           <p class="small muted" data-pace></p>
+          <label class="radio"><input type="checkbox" name="shuffle" ${draft.shuffle ? "checked" : ""}> Shuffle the order of review cards, so verses you know are mixed in with the others</label>
+          <label>Known verses: first check within this many days <input type="number" name="knownDays" min="3" max="60" value="${esc(knownDaysFor(draft))}"></label>
+          <p class="small muted">Spread over day 3 to this day, a few each day. Later reviews are set by how well you recall them.</p>
           <label>Testing dates (up to 3)</label>
           <div class="dates">${[0, 1, 2].map((i) => `<input type="date" name="test${i}" value="${esc(draft.testDates[i] || "")}" aria-label="Testing date ${i + 1}">`).join("")}</div>
         </fieldset>
@@ -1241,6 +1246,8 @@ function renderSetup() {
       cardTypes: f("cardTypes").value,
       questionsPerVerse: Number(f("questionsPerVerse").value),
       versesPerWeek: Math.max(1, Math.min(200, Number(f("versesPerWeek").value) || 10)),
+      shuffle: f("shuffle").checked,
+      knownDays: knownDaysFor({ knownDays: f("knownDays").value }),
       testDates: [0, 1, 2].map((i) => f(`test${i}`).value).filter(Boolean).sort(),
       answerStyle: f("answerStyle").value,
       grades: Number(f("grades").value),

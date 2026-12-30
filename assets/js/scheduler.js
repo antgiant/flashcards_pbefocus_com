@@ -216,7 +216,7 @@ function secondsFor(card, isNew) {
 // Today's session: due cards weakest first, then cards newly opened in units already started,
 // then new units at the plan's pace, all within the time limit.
 // Returns { queue: [cardId], newUnits: [unitKey], dueCount, dueLeft, newCount, minutes }.
-export function buildSession(deck, progress, plan, now, { minutes = plan.sessionMinutes || 15 } = {}) {
+export function buildSession(deck, progress, plan, now, { minutes = plan.sessionMinutes || 15, rng = Math.random } = {}) {
   const limit = minutes * 60;
   const cardsProgress = progress.cards || {};
   const due = [];
@@ -240,6 +240,9 @@ export function buildSession(deck, progress, plan, now, { minutes = plan.session
     used += secondsFor(card, false);
     dueTaken += 1;
   }
+  // Which review cards make today's session is still decided by how likely they are to be forgotten;
+  // the shuffle only mixes the order they come in, so known and newly learned verses are mixed up.
+  if (plan.shuffle) shuffleInPlace(queue, rng);
   let newCount = 0;
   for (const card of opened) {
     if (used >= limit) break;
@@ -274,8 +277,25 @@ export function buildSession(deck, progress, plan, now, { minutes = plan.session
 
 // --- Verses learned away from Flash Cards ---
 
-// Marked-known cards come back for their first check spread over these days, a few a day
-export const KNOWN_FIRST_CHECK_DAYS = [3, 16];
+// Marked-known cards come back for their first check spread over these days, a few a day. The last
+// day is the plan's `knownDays` (16 unless the learner chose another), at least 3 and at most 60.
+export const KNOWN_FIRST_CHECK_START = 3;
+export const KNOWN_DAYS_DEFAULT = 16;
+export const KNOWN_DAYS_MAX = 60;
+export function knownDaysFor(plan) {
+  const days = Math.round(Number(plan?.knownDays));
+  if (!Number.isFinite(days)) return KNOWN_DAYS_DEFAULT;
+  return Math.max(KNOWN_FIRST_CHECK_START, Math.min(KNOWN_DAYS_MAX, days));
+}
+
+// Fisher-Yates, in place. `rng` returns a number in [0, 1), so tests can pass a fixed one.
+export function shuffleInPlace(list, rng = Math.random) {
+  for (let i = list.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
 const TOP_RUNG = 3;
 
 // The units (verses) that cover any of `ranges`, in study order
@@ -287,12 +307,13 @@ export function unitsInRanges(deck, ranges, rangeCovers) {
 
 // "I already know these": each open card of these units that hasn't been studied gets a first
 // review as recalled (Good, not Easy, since nobody checked yet), with its first check spread over
-// the next two weeks instead of all on one day, and never after the next test. Verse cards start at
+// the next days (the plan's `knownDays`, 16 by default) instead of all on one day, and never after the next test. Verse cards start at
 // the top of the ladder (from memory). A miss at that check sends the card back to learning.
 // Returns { cards, units, count } to merge into progress; studied cards are left as they are.
 export function markKnown(deck, progress, plan, unitKeys, now, { testDate = null } = {}) {
   const wanted = new Set(unitKeys);
-  const [first, last] = KNOWN_FIRST_CHECK_DAYS;
+  const first = KNOWN_FIRST_CHECK_START;
+  const last = knownDaysFor(plan);
   const span = last - first + 1;
   const today = startOfDay(now);
   const cards = {};
