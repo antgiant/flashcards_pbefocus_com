@@ -176,3 +176,5 @@ dialog::backdrop { background: rgba(10, 5, 25, 0.55); }
   .grades-4 { grid-template-columns: 1fr 1fr; }
   .verse-full, .verse-cue { font-size: 1.12rem; }
 }
+.pace-summary { margin: 8px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--teal-soft, #eee); font-weight: 600; }
+.first-test .dates { margin-bottom: 8px; }

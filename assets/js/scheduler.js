@@ -4,7 +4,10 @@
 //   - no review is put off past the next testing date, and the target recall rises from 90% to
 //     95% in the last two weeks before a test,
 //   - overdue cards come weakest first and a session stops at its time limit, so missed days
-//     spread out instead of piling up.
+//     spread out instead of piling up,
+//   - a "steady" plan (plan.mode === "steady") learns the same share of the verses every weekday so
+//     all are learned a week before the first test (plus any buffer), and rechecks every learned
+//     verse within `validateDays` days.
 // Pure: no DOM, no storage.
 import { fsrs, generatorParameters, createEmptyCard, Rating, State } from "../vendor/ts-fsrs.min.js";
 
@@ -63,8 +66,8 @@ export function retentionFor(now, testDate) {
 // --- FSRS ---
 
 const schedulers = new Map();
-function schedulerFor(retention, fuzz) {
-  const key = `${retention}:${fuzz}`;
+function schedulerFor(retention, fuzz, maxDays = null) {
+  const key = `${retention}:${fuzz}:${maxDays || ""}`;
   if (!schedulers.has(key)) {
     schedulers.set(
       key,
@@ -72,7 +75,7 @@ function schedulerFor(retention, fuzz) {
         generatorParameters({
           request_retention: retention,
           enable_fuzz: fuzz,
-          maximum_interval: 365,
+          maximum_interval: maxDays || 365,
           // Steps inside a session are handled by the study queue (a missed card comes back a few
           // cards later until it is recalled), so FSRS only schedules whole days
           learning_steps: [],
@@ -110,8 +113,8 @@ function saveCard(card) {
 // Records one answer. `entry` is the card's saved progress (or undefined for a new card);
 // returns the new entry. A review that would land after the next test is pulled in to the day
 // before it (or tomorrow when the test is that close).
-export function reviewCard(entry, rating, now, { testDate = null, fuzz = true } = {}) {
-  const f = schedulerFor(retentionFor(now, testDate), fuzz);
+export function reviewCard(entry, rating, now, { testDate = null, fuzz = true, maxDays = null } = {}) {
+  const f = schedulerFor(retentionFor(now, testDate), fuzz, maxDays);
   let next = f.next(reviveCard(entry?.fsrs, now), now, rating).card;
   if (testDate && startOfDay(testDate) > startOfDay(now)) {
     const dayBefore = addDays(startOfDay(testDate), -1);
@@ -120,6 +123,10 @@ export function reviewCard(entry, rating, now, { testDate = null, fuzz = true } 
     if (next.due > latest) {
       next = { ...next, due: latest, scheduled_days: daysBetween(now, latest) };
     }
+  }
+  // FSRS leaves a new card's first long interval uncapped, so a steady plan's recheck days are held here
+  if (maxDays && next.due > addDays(now, maxDays)) {
+    next = { ...next, due: addDays(now, maxDays), scheduled_days: maxDays };
   }
   return { ...(entry || {}), fsrs: saveCard(next), last: rating };
 }
@@ -197,8 +204,94 @@ export function unitsIntroducedSince(progress, sinceDate) {
   return Object.values(progress.units || {}).filter((u) => u.introduced && !u.known && u.introduced >= since).length;
 }
 
-// New verses allowed today: a day's share of the weekly pace, never more than the week allows
-export function newUnitsToday(plan, progress, now) {
+// --- The steady plan: a fixed share of the verses each weekday, every verse rechecked on a rhythm ---
+
+export const VALIDATE_DAYS_DEFAULT = 7;
+export const VALIDATE_DAYS_MAX = 30;
+export const BUFFER_DAYS_MAX = 28;
+// Learning ends this many days before the first test, plus the plan's buffer
+export const FINISH_BEFORE_TEST_DAYS = 7;
+
+export function isSteady(plan) {
+  return plan?.mode === "steady";
+}
+
+function clampDays(value, fallback, min, max) {
+  const days = Math.round(Number(value));
+  return Number.isFinite(days) ? Math.max(min, Math.min(max, days)) : fallback;
+}
+
+// Every learned verse is checked at least this often (1 to 30 days, 7 unless the plan says otherwise)
+export function validateDaysFor(plan) {
+  return clampDays(plan?.validateDays, VALIDATE_DAYS_DEFAULT, 1, VALIDATE_DAYS_MAX);
+}
+
+// Spare days left before the finish date (0 to 28)
+export function bufferDaysFor(plan) {
+  return clampDays(plan?.bufferDays, 0, 0, BUFFER_DAYS_MAX);
+}
+
+export function isWeekday(date) {
+  const day = new Date(date).getDay();
+  return day >= 1 && day <= 5;
+}
+
+// Monday-to-Friday days from `from` to `to`, both counted; 0 when `to` is before `from`
+export function weekdaysBetween(from, to) {
+  const end = startOfDay(to);
+  let count = 0;
+  for (let d = startOfDay(from); d <= end; d = addDays(d, 1)) if (isWeekday(d)) count += 1;
+  return count;
+}
+
+// The last day to learn new verses: a week before the test, less any buffer
+export function finishDay(testDate, bufferDays = 0) {
+  return addDays(startOfDay(testDate), -(FINISH_BEFORE_TEST_DAYS + Math.max(0, Number(bufferDays) || 0)));
+}
+
+// What a first test date means for `totalVerses` starting today. perDay is the verses to learn each
+// weekday (all of them at once when there is no time left, `late`), perWeek the same over five
+// weekdays, for plans that set a weekly pace.
+export function planPace({ totalVerses, now, testDate, bufferDays = 0 }) {
+  const total = Math.max(0, Number(totalVerses) || 0);
+  if (!testDate) return null;
+  const finish = finishDay(testDate, bufferDays);
+  const learnDays = weekdaysBetween(now, finish);
+  const late = learnDays <= 0;
+  const perDay = late ? total : Math.ceil(total / learnDays);
+  return {
+    finish,
+    learnDays,
+    late,
+    daysToTest: daysBetween(now, testDate),
+    perDay,
+    perWeek: Math.max(1, late ? total : Math.ceil((total * 5) / learnDays)),
+  };
+}
+
+// New verses allowed today on a steady plan: what is left, over the weekdays left through the finish
+// day. A day's share doesn't change as the day goes on, a missed day is spread over the days left,
+// and weekends are free of new verses until the finish day has passed.
+function steadyUnitsToday(plan, progress, now, remaining) {
+  const today = dayKey(now);
+  const introducedToday = Object.values(progress.units || {}).filter((u) => u.introduced === today && !u.known).length;
+  const extra = progress.extraNew?.day === today ? Number(progress.extraNew.units) || 0 : 0;
+  const test = nextTestDate(plan.testDates, now);
+  let quota;
+  if (!test) {
+    quota = isWeekday(now) ? Math.max(0, Number(plan.versesPerDay) || 0) : 0;
+  } else {
+    const left = weekdaysBetween(now, finishDay(test, bufferDaysFor(plan)));
+    if (left <= 0) quota = remaining + introducedToday;
+    else quota = isWeekday(now) ? Math.ceil((remaining + introducedToday) / left) : 0;
+  }
+  return Math.max(0, quota - introducedToday) + extra;
+}
+
+// New verses allowed today: a day's share of the weekly pace, never more than the week allows.
+// `remaining` is how many verses are still to start (the steady plan needs it).
+export function newUnitsToday(plan, progress, now, remaining = 0) {
+  if (isSteady(plan)) return steadyUnitsToday(plan, progress, now, remaining);
   const perWeek = Math.max(0, Number(plan.versesPerWeek) || 0);
   if (!perWeek) return 0;
   const today = dayKey(now);
@@ -251,7 +344,8 @@ export function buildSession(deck, progress, plan, now, { minutes = plan.session
     newCount += 1;
   }
   const newUnits = [];
-  let budget = newUnitsToday(plan, progress, now);
+  const remaining = deck.units.filter((u) => !progress.units?.[u.key]?.introduced && unitCards(u, deck, progress, plan).length).length;
+  let budget = newUnitsToday(plan, progress, now, remaining);
   for (const unit of deck.units) {
     if (budget <= 0 || used >= limit) break;
     if (progress.units?.[unit.key]?.introduced) continue;
@@ -312,8 +406,10 @@ export function unitsInRanges(deck, ranges, rangeCovers) {
 // Returns { cards, units, count } to merge into progress; studied cards are left as they are.
 export function markKnown(deck, progress, plan, unitKeys, now, { testDate = null } = {}) {
   const wanted = new Set(unitKeys);
-  const first = KNOWN_FIRST_CHECK_START;
-  const last = knownDaysFor(plan);
+  // A steady plan rechecks everything within its recheck days, so the first check comes by then too
+  const cap = isSteady(plan) ? validateDaysFor(plan) : null;
+  const last = Math.min(knownDaysFor(plan), cap || Infinity);
+  const first = Math.min(KNOWN_FIRST_CHECK_START, last);
   const span = last - first + 1;
   const today = startOfDay(now);
   const cards = {};
@@ -324,7 +420,7 @@ export function markKnown(deck, progress, plan, unitKeys, now, { testDate = null
     for (const card of unitCards(unit, deck, progress, plan)) {
       const existing = progress.cards?.[card.id];
       if (existing?.fsrs) continue;
-      const entry = reviewCard(existing, Rating.Good, now, { testDate, fuzz: false });
+      const entry = reviewCard(existing, Rating.Good, now, { testDate, fuzz: false, maxDays: cap });
       let due = addDays(today, first + (count % span));
       if (testDate && startOfDay(testDate) > today) {
         const dayBefore = addDays(startOfDay(testDate), -1);
@@ -345,10 +441,10 @@ export function markKnown(deck, progress, plan, unitKeys, now, { testDate = null
 // A check of a verse the learner says they know: recalled well counts as a strong first review
 // (Easy), recalled with slips as an ordinary one (Good), and a miss records nothing, so the verse
 // is simply learned later at the plan's pace. Returns { card, unit } or null for a miss.
-export function recordPlacement(entry, unitProgress, rating, now, { testDate = null, isVerse = true } = {}) {
+export function recordPlacement(entry, unitProgress, rating, now, { testDate = null, isVerse = true, maxDays = null } = {}) {
   if (rating === Rating.Again) return null;
   const strong = rating === Rating.Good || rating === Rating.Easy;
-  const card = reviewCard(entry, strong ? Rating.Easy : Rating.Good, now, { testDate });
+  const card = reviewCard(entry, strong ? Rating.Easy : Rating.Good, now, { testDate, maxDays });
   card.known = "checked";
   if (isVerse) card.rung = strong ? TOP_RUNG : TOP_RUNG - 1;
   const unit = unitProgress?.introduced ? null : { ...unitProgress, introduced: dayKey(now), known: true };
@@ -375,4 +471,9 @@ export function summarize(cards, progress, testDate) {
     total: cards.length,
     ready: testDate && cards.length ? Math.round((chanceSum / cards.length) * 100) : null,
   };
+}
+
+// The options for scoring an answer on this plan: the next test, and a steady plan's recheck cap
+export function reviewOptions(plan, now) {
+  return { testDate: nextTestDate(plan.testDates, now), maxDays: isSteady(plan) ? validateDaysFor(plan) : null };
 }

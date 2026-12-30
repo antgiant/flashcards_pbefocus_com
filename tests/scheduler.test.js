@@ -185,3 +185,98 @@ test("shuffle mixes the order of review cards but not which ones are chosen", as
   shuffleInPlace(list, () => 0.99);
   assert.deepEqual(list, [1, 2, 3, 4, 5], "a high roll leaves each card where it is");
 });
+
+// --- The steady plan ---
+
+test("weekdays are counted Monday to Friday, both ends included", async () => {
+  const { weekdaysBetween, isWeekday, finishDay } = await import("../assets/js/scheduler.js");
+  assert.equal(isWeekday(new Date(2026, 11, 26)), false); // Saturday
+  assert.equal(isWeekday(new Date(2026, 11, 28)), true); // Monday
+  assert.equal(weekdaysBetween(new Date(2026, 11, 28), new Date(2027, 0, 1)), 5);
+  assert.equal(weekdaysBetween(new Date(2026, 11, 26), new Date(2026, 11, 27)), 0, "a weekend has none");
+  assert.equal(weekdaysBetween(new Date(2026, 11, 28), new Date(2026, 11, 27)), 0, "backwards has none");
+  assert.equal(dayKey(finishDay(new Date(2027, 0, 30))), "2027-01-23");
+  assert.equal(dayKey(finishDay(new Date(2027, 0, 30), 3)), "2027-01-20");
+});
+
+test("a test date turns the verse total into a weekday pace, with a week to spare and any buffer", async () => {
+  const { planPace } = await import("../assets/js/scheduler.js");
+  const monday = new Date(2026, 11, 28, 9, 0);
+  // Test on Saturday 30 Jan: finish Saturday 23 Jan; weekdays Dec 28 - Jan 22 = 20
+  const pace = planPace({ totalVerses: 200, now: monday, testDate: new Date(2027, 0, 30), bufferDays: 0 });
+  assert.equal(pace.learnDays, 20);
+  assert.equal(pace.perDay, 10);
+  assert.equal(pace.perWeek, 50);
+  assert.equal(pace.late, false);
+  assert.equal(pace.daysToTest, 33);
+  const withBuffer = planPace({ totalVerses: 200, now: monday, testDate: new Date(2027, 0, 30), bufferDays: 7 });
+  assert.equal(withBuffer.learnDays, 15);
+  assert.equal(withBuffer.perDay, 14, "200 / 15 rounded up");
+  const late = planPace({ totalVerses: 40, now: monday, testDate: new Date(2027, 0, 2) });
+  assert.equal(late.late, true);
+  assert.equal(late.perDay, 40, "no time left: all of them now");
+  assert.equal(planPace({ totalVerses: 40, now: monday, testDate: null }), null);
+});
+
+test("a steady plan allows the same new verses each weekday, none on weekends, and spreads a missed day", async () => {
+  const { newUnitsToday } = await import("../assets/js/scheduler.js");
+  const plan = { mode: "steady", testDates: ["2027-01-30"], bufferDays: 0 };
+  const monday = new Date(2026, 11, 28, 9, 0);
+  assert.equal(newUnitsToday(plan, { units: {} }, monday, 200), 10);
+  // After starting 4 today, the rest of today's share is left, and it doesn't change through the day
+  const started = { units: Object.fromEntries([1, 2, 3, 4].map((n) => [`u${n}`, { introduced: dayKey(monday) }])) };
+  assert.equal(newUnitsToday(plan, started, monday, 196), 6);
+  // Saturday: nothing new; the next Monday catches up what the weekend didn't change
+  assert.equal(newUnitsToday(plan, { units: {} }, new Date(2027, 0, 2, 9, 0), 190), 0);
+  // A day missed: 190 left over 19 weekdays is still 10
+  assert.equal(newUnitsToday(plan, { units: {} }, new Date(2026, 11, 29, 9, 0), 190), 10);
+  // 20 days of slipping later, the share has grown
+  assert.equal(newUnitsToday(plan, { units: {} }, new Date(2027, 0, 11, 9, 0), 190), 19);
+  // Past the finish day: everything left is open
+  assert.equal(newUnitsToday(plan, { units: {} }, new Date(2027, 0, 26, 9, 0), 30), 30);
+  // Extra verses learned on request still count on top
+  assert.equal(newUnitsToday(plan, { units: {}, extraNew: { day: dayKey(monday), units: 2 } }, monday, 200), 12);
+  // No test date: the plan's own per-day number, on weekdays
+  assert.equal(newUnitsToday({ mode: "steady", versesPerDay: 3 }, { units: {} }, monday, 50), 3);
+});
+
+test("a steady plan rechecks every verse within its days, 7 unless it says otherwise", async () => {
+  const { validateDaysFor, reviewOptions } = await import("../assets/js/scheduler.js");
+  assert.equal(validateDaysFor({}), 7);
+  assert.equal(validateDaysFor({ validateDays: "3" }), 3);
+  assert.equal(validateDaysFor({ validateDays: 0 }), 1);
+  assert.equal(validateDaysFor({ validateDays: 90 }), 30);
+  assert.equal(reviewOptions({ mode: "steady", validateDays: 5, testDates: [] }, now).maxDays, 5);
+  assert.equal(reviewOptions({ testDates: [] }, now).maxDays, null, "the flexible plan is not capped");
+  // Run a card through many recalls: the gap never passes the cap, and the flexible plan's does
+  let steady;
+  let when = now;
+  for (let i = 0; i < 8; i += 1) {
+    steady = reviewCard(steady, Rating.Easy, when, { fuzz: false, maxDays: 7 });
+    assert.ok(daysBetweenDates(when, new Date(steady.fsrs.due)) <= 7, "never more than 7 days between checks");
+    when = new Date(steady.fsrs.due);
+  }
+  let flexible;
+  let gap = 0;
+  when = now;
+  for (let i = 0; i < 8; i += 1) {
+    flexible = reviewCard(flexible, Rating.Easy, when, { fuzz: false });
+    gap = daysBetweenDates(when, new Date(flexible.fsrs.due));
+    when = new Date(flexible.fsrs.due);
+  }
+  assert.ok(gap > 7, "without the cap the gaps grow past a week");
+});
+
+function daysBetweenDates(a, b) {
+  return Math.round((b - a) / 86400000);
+}
+
+test("known verses on a steady plan have their first check inside the recheck days", async () => {
+  const { markKnown } = await import("../assets/js/scheduler.js");
+  const deck = buildDeck({ ranges: [{ book: "41-mark", chapter: 1 }, { book: "41-mark", chapter: 2 }], verseCounts, chapters, bookNames });
+  const keys = deck.units.filter((u) => u.verse).map((u) => u.key);
+  const days = (plan) => Object.values(markKnown(deck, { units: {}, cards: {} }, plan, keys, now).cards).map((c) => daysBetweenDates(now, new Date(c.fsrs.due)));
+  assert.ok(Math.max(...days({ mode: "steady", validateDays: 7, knownDays: 16 })) <= 7);
+  assert.ok(Math.max(...days({ mode: "steady", validateDays: 2, knownDays: 16 })) <= 2);
+  assert.ok(Math.max(...days({ knownDays: 16 })) > 7 || keys.length < 14, "the flexible plan keeps its own window");
+});

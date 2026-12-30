@@ -1,11 +1,11 @@
 // PBE Flash Cards: the page. Everything a learner does is here; the rules live in the pure
 // modules (deck.js, scheduler.js, grading.js, ladder.js, transfer.js).
 import * as db from "./db.js";
-import { loadCatalog, loadSeason, verseText, loadChapterText } from "./data.js";
-import { buildDeck, formatRanges, parseRanges, rangeCovers } from "./deck.js";
+import { loadCatalog, loadSeason, verseText, loadChapterText, loadCompetitionDates } from "./data.js";
+import { buildDeck, formatRanges, parseRanges, rangeCovers, versesInScope } from "./deck.js";
 import {
   Rating, buildSession, reviewCard, levelOf, LEVEL_NAMES, dayKey, addDays, nextTestDate, daysBetween,
-  unlockSteadyUnits, summarize, requeuePosition, recallChance, markKnown, knownDaysFor, unitsInRanges, recordPlacement,
+  unlockSteadyUnits, summarize, requeuePosition, recallChance, markKnown, knownDaysFor, reviewOptions, isSteady, validateDaysFor, bufferDaysFor, planPace, finishDay, weekdaysBetween, unitsInRanges, recordPlacement, SECONDS,
 } from "./scheduler.js";
 import { gradeVerse, gradeBlanks, gradeAnswer, gradeButtons, suggestedButton } from "./grading.js";
 import { cueFor, nextRung, RUNG_NAMES, TOP_RUNG } from "./ladder.js";
@@ -16,9 +16,10 @@ import {
   encodePlan, decodePlan,
 } from "./transfer.js";
 import { encodeFrames, showFrames, scanFrames } from "./qr.js";
+import { suggestedDates } from "./test-dates.js";
 import { seasonBlocks, seasonPeople, rangesForBlocks, refreshPlan, blocksToKeep, blockNames, builderSeasons, sameRanges } from "./shared-blocks.js";
 
-export const APP_VERSION = "0.5.0";
+export const APP_VERSION = "0.6.0";
 const QUIZ_URL = "https://quiz.pbefocus.com/";
 
 const DEFAULT_PLAN = {
@@ -33,6 +34,9 @@ const DEFAULT_PLAN = {
   sessionMinutes: 15,
   shuffle: false,
   knownDays: 16,
+  mode: "adaptive",
+  bufferDays: 0,
+  validateDays: 7,
   setIds: [],
 };
 
@@ -309,6 +313,7 @@ function applyBlocks(form, blockIds) {
   if (!name.value.trim() || name.value === DEFAULT_PLAN.name || name.value === previousNames) {
     name.value = blockNames(state.shared, blockIds).join(" and ").slice(0, 60);
   }
+  form.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 function registerWorker() {
@@ -404,14 +409,22 @@ function renderToday() {
   const studiedToday = state.progress.days?.[dayKey(now)] || 0;
   const startLabel = total ? `Start: ${plural(total, "card")}, about ${plural(session.minutes, "minute")}` : "Nothing due right now";
   const notStarted = state.deck.units.filter((u) => !state.progress.units?.[u.key]?.introduced).length;
+  // A steady plan shows its pace from today to the finish day, and how often every verse is rechecked
+  const steady = isSteady(current);
+  const steadyPace = steady && test && notStarted ? planPace({ totalVerses: notStarted, now, testDate: test, bufferDays: bufferDaysFor(current) }) : null;
+  const finishText = steadyPace && !steadyPace.late ? steadyPace.finish.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
+  const steadyLine = steady
+    ? `${finishText ? `Steady plan: about ${plural(steadyPace.perDay, "new verse")} each weekday until ${finishText}. ` : notStarted ? "Steady plan: the rest of the verses are open now. " : "Steady plan. "}Every verse is rechecked within ${plural(validateDaysFor(current), "day")}.`
+    : "";
   view().innerHTML = `
     <section class="today">
       <p class="plan-name">${esc(current.name)} · ${esc(formatRanges(current.ranges, state.catalog.bookNames) || "No chapters yet")}</p>
       <button class="big-start" data-action="start" ${total ? "" : "disabled"}>${esc(startLabel)}</button>
       <ul class="today-facts">
         <li>${session.dueCount ? `${plural(session.dueCount, "card")} to review` : "No reviews due"}${session.dueLeft ? ` (${session.dueLeft} wait for tomorrow so today stays short)` : ""}.</li>
-        <li>${session.newCount ? `${plural(session.newCount, "new card")} today, at ${current.versesPerWeek} verses a week.` : notStarted ? "Today's new verses are done." : "Every verse in this plan has been started."}</li>
+        <li>${session.newCount ? `${plural(session.newCount, "new card")} today${steady ? "" : `, at ${current.versesPerWeek} verses a week`}.` : notStarted ? "Today's new verses are done." : "Every verse in this plan has been started."}</li>
         <li>${esc(testLine)}</li>
+        ${steadyLine ? `<li>${esc(steadyLine)}</li>` : ""}
         ${studiedToday ? `<li>${plural(studiedToday, "card")} studied today.</li>` : ""}
       </ul>
       ${!total && notStarted ? `<button class="secondary" data-action="more">Learn 2 more verses today</button>` : ""}
@@ -767,7 +780,7 @@ function answer(rating) {
   if (session.placement) {
     const current = plan();
     const placed = recordPlacement(state.progress.cards[card.id], state.progress.units[card.unitKey], rating, now, {
-      testDate: nextTestDate(current.testDates, now),
+      ...reviewOptions(current, now),
       isVerse: card.kind === "verse",
     });
     if (placed) {
@@ -785,7 +798,7 @@ function answer(rating) {
   if (!session.practice) {
     const current = plan();
     const before = state.progress.cards[card.id];
-    const after = reviewCard(before, rating, now, { testDate: nextTestDate(current.testDates, now) });
+    const after = reviewCard(before, rating, now, reviewOptions(current, now));
     if (card.kind === "verse") after.rung = rating === Rating.Again && step.result?.revealed ? Math.max(0, (Number(before?.rung) || 0) - 1) : nextRung(step.rung, rating);
     // A verse marked as known has now had its first check
     if (after.known === "marked") after.known = "checked";
@@ -931,7 +944,7 @@ function renderKnown() {
     if (!confirm(`Mark ${plural(keys.length, "verse")} as known? Each comes back once for a quick check over the next ${plural(knownDaysFor(plan()), "day")}.`)) return;
     const now = new Date();
     const current = plan();
-    const result = markKnown(state.deck, state.progress, current, keys, now, { testDate: nextTestDate(current.testDates, now) });
+    const result = markKnown(state.deck, state.progress, current, keys, now, reviewOptions(current, now));
     state.progress.cards = { ...state.progress.cards, ...result.cards };
     state.progress.units = { ...state.progress.units, ...result.units };
     saveProgress();
@@ -1120,6 +1133,29 @@ function renderSetup() {
         <label>Season
           <select name="yearId">${state.catalog.years.map((y) => `<option ${y === draft.yearId ? "selected" : ""}>${esc(y)}</option>`).join("")}</select>
         </label>
+        <fieldset class="first-test">
+          <legend>First test</legend>
+          <p class="small muted">When is your first test? Flash Cards uses it to set your pace so you finish with time to spare. Not known yet? Leave it blank and add it later.</p>
+          <label>First testing date <input type="date" name="test0" value="${esc(draft.testDates[0] || "")}"></label>
+          <label class="small" data-suggest hidden>Or pick a posted date
+            <select name="suggest"><option value="">Choose a date…</option></select>
+          </label>
+          <p class="small muted" data-suggest-note hidden>Dates are from the PBEfocus.com <a href="https://pbefocus.com/dates.html" target="_blank" rel="noopener">competition dates</a> page. Check with your conference before you rely on one.</p>
+          <label class="small">Later testing dates (up to 2 more)</label>
+          <div class="dates">${[1, 2].map((i) => `<input type="date" name="test${i}" value="${esc(draft.testDates[i] || "")}" aria-label="Testing date ${i + 1}">`).join("")}</div>
+          <label>Spare days before the finish (optional) <input type="number" name="bufferDays" min="0" max="28" value="${esc(bufferDaysFor(draft))}"></label>
+          <p class="pace-summary" data-summary role="status" aria-live="polite"></p>
+        </fieldset>
+        <fieldset>
+          <legend>How to study</legend>
+          <label class="radio"><input type="radio" name="mode" value="steady" ${draft.mode === "steady" ? "checked" : ""}> Steady plan: the same number of new verses every weekday, all learned a week before your first test</label>
+          <label class="radio"><input type="radio" name="mode" value="adaptive" ${draft.mode === "steady" ? "" : "checked"}> Flexible pace: a number of new verses a week, with reviews timed by how well you recall each verse</label>
+          <p class="small muted" data-mode-note></p>
+          <div data-steady-fields>
+            <label>Recheck every learned verse at least every this many days <input type="number" name="validateDays" min="1" max="30" value="${esc(validateDaysFor(draft))}"></label>
+            <p class="small muted" data-steady-line></p>
+          </div>
+        </fieldset>
         <fieldset data-blocks></fieldset>
         <fieldset>
           <legend>Chapters</legend>
@@ -1153,14 +1189,14 @@ function renderSetup() {
           </label>
         </fieldset>
         <fieldset>
-          <legend>Pace and testing</legend>
-          <label>New verses a week <input type="number" name="versesPerWeek" min="1" max="200" value="${esc(draft.versesPerWeek)}"></label>
-          <p class="small muted" data-pace></p>
+          <legend>Pace</legend>
+          <div data-adaptive-fields>
+            <label>New verses a week <input type="number" name="versesPerWeek" min="1" max="200" value="${esc(draft.versesPerWeek)}"></label>
+            <p class="small muted" data-pace></p>
+          </div>
           <label class="radio"><input type="checkbox" name="shuffle" ${draft.shuffle ? "checked" : ""}> Shuffle the order of review cards, so verses you know are mixed in with the others</label>
           <label>Known verses: first check within this many days <input type="number" name="knownDays" min="3" max="60" value="${esc(knownDaysFor(draft))}"></label>
           <p class="small muted">Spread over day 3 to this day, a few each day. Later reviews are set by how well you recall them.</p>
-          <label>Testing dates (up to 3)</label>
-          <div class="dates">${[0, 1, 2].map((i) => `<input type="date" name="test${i}" value="${esc(draft.testDates[i] || "")}" aria-label="Testing date ${i + 1}">`).join("")}</div>
         </fieldset>
         <fieldset>
           <legend>Answering</legend>
@@ -1190,6 +1226,95 @@ function renderSetup() {
   pace();
   fillBlocksArea();
   f("versesPerWeek").addEventListener("input", pace);
+
+  // --- The first test drives the pace ---
+  const touched = { pace: false, minutes: false, mode: Boolean(editing) };
+  const modeRadios = [...form.querySelectorAll("input[name=mode]")];
+  const steadyRadio = modeRadios.find((r) => r.value === "steady");
+  const adaptiveRadio = modeRadios.find((r) => r.value === "adaptive");
+  const chosenMode = () => (steadyRadio.checked ? "steady" : "adaptive");
+  const day = (key) => {
+    const [y, m, d] = key.split("-").map(Number);
+    return new Date(y, m - 1, d);
+  };
+  const longDay = (date) => date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  const selectedRanges = () => [
+    ...[...form.querySelectorAll("input[name=ch]:checked")].map((box) => {
+      const [book, chapter] = box.value.split(":");
+      return { book, chapter: Number(chapter) };
+    }),
+    ...parseRanges(f("extra").value, state.catalog.bookNames).ranges,
+  ];
+  const refreshPlanHints = () => {
+    const now = new Date();
+    const test = nextTestDate([0, 1, 2].map((i) => f(`test${i}`).value).filter(Boolean), now);
+    const total = versesInScope(selectedRanges(), state.catalog.verseCounts).length;
+    const buffer = bufferDaysFor({ bufferDays: f("bufferDays").value });
+    const p = test && total ? planPace({ totalVerses: total, now, testDate: test, bufferDays: buffer }) : null;
+    // A steady plan needs a date to count back from
+    steadyRadio.disabled = !test;
+    if (!test && steadyRadio.checked) adaptiveRadio.checked = true;
+    if (test && !touched.mode) steadyRadio.checked = true;
+    const steady = chosenMode() === "steady";
+    form.querySelector("[data-steady-fields]").hidden = !steady;
+    form.querySelector("[data-adaptive-fields]").hidden = steady;
+    form.querySelector("[data-mode-note]").textContent = test ? "" : "The steady plan needs a first testing date.";
+    const summary = form.querySelector("[data-summary]");
+    if (!test) {
+      summary.textContent = "Add your first testing date and Flash Cards will suggest a pace.";
+    } else {
+      const days = daysBetween(now, test);
+      const head = `Your first test is ${days === 0 ? "today" : `in ${plural(days, "day")}`} (${longDay(test)}).`;
+      if (!total) summary.textContent = `${head} Pick your chapters to see a pace.`;
+      else if (p.late) summary.textContent = `${head} There isn't time to learn all ${plural(total, "verse")} a week before it${buffer ? ` with ${plural(buffer, "spare day")}` : ""}, so they would all open at once. Choose fewer chapters or a later date.`;
+      else summary.textContent = `${head} Learning all ${plural(total, "verse")} by ${longDay(p.finish)} takes about ${plural(p.perDay, "new verse")} each weekday (${plural(p.learnDays, "weekday")}), which leaves the last week for review.`;
+    }
+    const perDay = p && !p.late ? (steady ? p.perDay : Math.ceil(Math.min(200, p.perWeek) / 7)) : 0;
+    const minutes = perDay ? Math.ceil((perDay * (SECONDS.verse + SECONDS.newExtra)) / 60) : 0;
+    form.querySelector("[data-steady-line]").textContent = steady && minutes ? `That is about ${plural(minutes, "minute")} a day for new verses, plus rechecks.` : "";
+    // What the date suggests, until the learner picks their own
+    if (p && !touched.pace) {
+      f("versesPerWeek").value = Math.max(1, Math.min(200, p.perWeek));
+      pace();
+    }
+    if (minutes && !touched.minutes) {
+      const options = [...f("sessionMinutes").options].map((o) => Number(o.value));
+      f("sessionMinutes").value = String(options.find((m) => m >= minutes * 1.5) || options[options.length - 1]);
+    }
+  };
+  const onFormChange = (event) => {
+    const name = event.target?.name;
+    if (name === "versesPerWeek") touched.pace = true;
+    if (name === "sessionMinutes") touched.minutes = true;
+    if (name === "mode") touched.mode = true;
+    refreshPlanHints();
+  };
+  form.addEventListener("input", onFormChange);
+  form.addEventListener("change", onFormChange);
+  const fillSuggestions = (data) => {
+    const list = suggestedDates(data, f("yearId").value, new Date());
+    if (!list.length || !form.isConnected) return;
+    const select = f("suggest");
+    for (const item of list) {
+      const option = document.createElement("option");
+      option.value = item.date;
+      option.textContent = `${day(item.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })} · ${item.host}${item.level ? ` (${item.level})` : ""}`;
+      select.append(option);
+    }
+    form.querySelector("[data-suggest]").hidden = false;
+    form.querySelector("[data-suggest-note]").hidden = false;
+  };
+  f("suggest").addEventListener("change", () => {
+    if (f("suggest").value) f("test0").value = f("suggest").value;
+    refreshPlanHints();
+  });
+  if (state.competitions !== undefined) fillSuggestions(state.competitions);
+  else
+    loadCompetitionDates().then((data) => {
+      state.competitions = data;
+      fillSuggestions(data);
+    });
+  refreshPlanHints();
   f("yearId").addEventListener("change", () => {
     // Chapters belong to a season, so a new season starts the chapter picks over
     draft.yearId = f("yearId").value;
@@ -1204,6 +1329,7 @@ function renderSetup() {
       boxes.forEach((b) => {
         b.checked = !all;
       });
+      form.dispatchEvent(new Event("change", { bubbles: true }));
     })
   );
   view().querySelector("[data-action=cancel]")?.addEventListener("click", () => {
@@ -1229,6 +1355,10 @@ function renderSetup() {
       error.textContent = "Pick at least one chapter.";
       return;
     }
+    if (chosenMode() === "steady" && !nextTestDate([0, 1, 2].map((i) => f(`test${i}`).value).filter(Boolean), new Date())) {
+      error.textContent = "A steady plan needs a first testing date that hasn't passed.";
+      return;
+    }
     const { forId, ...base } = draft;
     // Blocks are kept only while the chapters are still exactly the blocks', so a hand edit stops
     // following them. Before the list has loaded, an unchanged plan keeps the blocks it had.
@@ -1246,6 +1376,9 @@ function renderSetup() {
       cardTypes: f("cardTypes").value,
       questionsPerVerse: Number(f("questionsPerVerse").value),
       versesPerWeek: Math.max(1, Math.min(200, Number(f("versesPerWeek").value) || 10)),
+      mode: chosenMode(),
+      bufferDays: bufferDaysFor({ bufferDays: f("bufferDays").value }),
+      validateDays: validateDaysFor({ validateDays: f("validateDays").value }),
       shuffle: f("shuffle").checked,
       knownDays: knownDaysFor({ knownDays: f("knownDays").value }),
       testDates: [0, 1, 2].map((i) => f(`test${i}`).value).filter(Boolean).sort(),

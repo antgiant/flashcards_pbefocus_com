@@ -37,3 +37,13 @@ test("a plan link carries settings but no progress", async () => {
   const back = await decodePlan(await encodePlan(plan));
   assert.deepEqual(back, { name: "Block 2", yearId: "2026-2027", ranges: [{ book: "41-mark", chapter: 3 }], versesPerWeek: 12 });
 });
+
+test("a shared plan carries the steady plan settings", async () => {
+  const { encodePlan, decodePlan } = await import("../assets/js/transfer.js");
+  const plan = { name: "Steady", yearId: "2026-2027", ranges: [{ book: "41-mark", chapter: 1 }], mode: "steady", bufferDays: 3, validateDays: 5, testDates: ["2027-01-30"], blockIds: ["b1"] };
+  const back = await decodePlan(await encodePlan(plan));
+  assert.equal(back.mode, "steady");
+  assert.equal(back.bufferDays, 3);
+  assert.equal(back.validateDays, 5);
+  assert.equal(back.blockIds, undefined, "blocks stay on the coach's devices");
+});

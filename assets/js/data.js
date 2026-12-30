@@ -3,6 +3,7 @@
 // bolls.life, as in Quiz. Both are kept in IndexedDB, so a season works offline once loaded.
 import * as db from "./db.js";
 import { cleanVerseText } from "./quiz/question-formatters.js";
+import { DATES_URL } from "./test-dates.js";
 
 export const QUIZ_DATA_BASE = "https://quiz.pbefocus.com/questions/v1/";
 const NKJV_CHAPTER_API = "https://bolls.life/get-text/NKJV";
@@ -23,6 +24,15 @@ async function cachedJson(key, url) {
     const saved = await db.get(key);
     if (saved) return saved;
     throw error;
+  }
+}
+
+// The posted competition dates, fresh when online and the saved copy when not; null when neither
+export async function loadCompetitionDates() {
+  try {
+    return await cachedJson("data:competitions", DATES_URL);
+  } catch {
+    return null;
   }
 }
 
