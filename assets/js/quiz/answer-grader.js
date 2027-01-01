@@ -5,7 +5,8 @@
 import { contentWords } from "./blank-engine.js";
 import { matchesWithSlips } from "./answer-match.js";
 import { stemmer } from "../../vendor/spelling.js";
-import { normalizeText } from "./utils.js";
+import { normalizeAnswer } from "./utils.js";
+import { numbersToDigits, isNumberWord } from "./number-words.js";
 
 // A key word the player got right, whatever its form (fear/fearful, makes/made) or spelling slip
 function sameWord(typedWord, keyWord, confusing) {
@@ -13,7 +14,7 @@ function sameWord(typedWord, keyWord, confusing) {
 }
 
 function typedTokens(typed) {
-  return normalizeText(typed).split(" ").filter(Boolean);
+  return normalizeAnswer(typed).split(" ").filter(Boolean);
 }
 
 // The answer as parts that each earn a point: "Why are you so fearful? How is it that you have no
@@ -42,7 +43,7 @@ export function gradeWritten(answer, typed, points, confusing = new Set()) {
   const isMatched = (key) => said.some((word) => sameWord(word, key, confusing));
   const unique = (words) => [...new Set(words)];
 
-  const keys = unique(contentWords(answer));
+  const keys = unique(contentWords(numbersToDigits(answer)));
   const matched = keys.filter(isMatched);
   const missed = keys.filter((key) => !matched.includes(key));
   if (!keys.length) return { awarded: 0, matched, missed };
@@ -50,7 +51,7 @@ export function gradeWritten(answer, typed, points, confusing = new Set()) {
   const parts = answerParts(answer, points);
   if (parts) {
     const awarded = parts.filter((part) => {
-      const partKeys = unique(contentWords(part));
+      const partKeys = unique(contentWords(numbersToDigits(part)));
       return partKeys.length > 0 && partKeys.filter(isMatched).length / partKeys.length >= KEY_SHARE;
     }).length;
     return { awarded, matched, missed };
@@ -66,11 +67,16 @@ export function gradeWritten(answer, typed, points, confusing = new Set()) {
 // they didn't, "minor" for the small words in between that earn nothing either way.
 // `allCorrect` is for an answer already accepted in full
 export function wordClassifier(answer, typed, confusing = new Set(), allCorrect = false) {
-  const keys = new Set(contentWords(answer));
+  const keys = new Set(contentWords(numbersToDigits(answer)));
+  const numeric = [...keys].filter((key) => /^\d/.test(key));
   const said = typedTokens(typed);
   return (word) => {
-    const bare = normalizeText(word).split(" ").filter(Boolean);
-    const key = bare.find((part) => keys.has(part));
+    const bare = normalizeAnswer(word).split(" ").filter(Boolean);
+    let key = bare.find((part) => keys.has(part));
+    // A number written in several words ("one hundred twenty") is one key word, shown word by word
+    if (!key && numeric.length && isNumberWord(String(word).replace(/[^A-Za-z]/g, ""))) {
+      key = numeric.find((n) => said.includes(n)) || numeric[0];
+    }
     if (!key) return "minor";
     return allCorrect || said.some((spoken) => sameWord(spoken, key, confusing)) ? "matched" : "missed";
   };

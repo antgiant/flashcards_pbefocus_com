@@ -1,3 +1,5 @@
+import { numbersToDigits } from "./number-words.js";
+
 export function shuffle(array, seed = Date.now()) {
   const clone = [...array];
   let s = seed % 2147483647;
@@ -35,6 +37,11 @@ export function normalizeText(value) {
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// normalizeText for grading answers: numbers in words and in digits come out the same
+export function normalizeAnswer(value) {
+  return normalizeText(numbersToDigits(value));
 }
 
 export function csvJoin(values) {

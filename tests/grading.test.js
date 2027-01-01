@@ -26,7 +26,7 @@ test("missing words lower the grade and are marked", () => {
 });
 
 test("numbers said as digits match number words", () => {
-  assert.deepEqual(words("the 12 disciples"), ["the", "twelve", "disciples"]);
+  assert.deepEqual(words("the 12 disciples"), ["the", "12", "disciples"]);
   assert.equal(gradeVerse("He appointed twelve,", "he appointed 12").rating, Rating.Good);
 });
 
@@ -57,4 +57,22 @@ test("ladder cues fade: blanks, more blanks, first letters, reference", () => {
   assert.equal(nextRung(3, Rating.Again), 2);
   assert.equal(nextRung(3, Rating.Good), 3);
   assert.deepEqual(cueFor(verse, 0, "same"), cueFor(verse, 0, "same"));
+});
+
+test("numbers count whether they are said or typed in words or digits", async () => {
+  const { gradeVerse, gradeBlanks, gradeAnswer } = await import("../assets/js/grading.js");
+  assert.equal(gradeVerse("He fed five thousand men", "he fed 5000 men").share, 1);
+  assert.equal(gradeVerse("after three days", "after 3 days").share, 1);
+  assert.equal(gradeVerse("for twenty-one days", "for twenty one days").share, 1);
+  assert.equal(gradeVerse("for twenty-one days", "for 21 days").share, 1);
+  assert.ok(gradeVerse("for twenty-one days", "for 22 days").share < 1);
+  assert.equal(gradeBlanks(["forty"], "40").share, 1);
+  assert.equal(gradeAnswer("Twenty-one days", "21 days").awarded, 1);
+});
+
+test("a number of several verse words is one word to say, and marks all of them", async () => {
+  const { gradeVerse } = await import("../assets/js/grading.js");
+  const missed = gradeVerse("fed five thousand men", "fed men");
+  assert.deepEqual(missed.marks.map((m) => m.ok), [true, false, false, true]);
+  assert.equal(gradeVerse("the hundred and twenty disciples", "the 120 disciples").share, 1);
 });

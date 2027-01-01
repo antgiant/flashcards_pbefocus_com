@@ -19,7 +19,7 @@ import { encodeFrames, showFrames, scanFrames } from "./qr.js";
 import { placeChoices, datesForPlace } from "./test-dates.js";
 import { seasonBlocks, seasonPeople, rangesForBlocks, refreshPlan, blocksToKeep, blockNames, builderSeasons, sameRanges } from "./shared-blocks.js";
 
-export const APP_VERSION = "0.6.3";
+export const APP_VERSION = "0.6.4";
 const QUIZ_URL = "https://quiz.pbefocus.com/";
 
 const DEFAULT_PLAN = {

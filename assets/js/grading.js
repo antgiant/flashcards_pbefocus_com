@@ -5,23 +5,18 @@
 // Pure: no DOM, no storage.
 import { gradeWritten } from "./quiz/answer-grader.js";
 import { matchesWithSlips } from "./quiz/answer-match.js";
-import { normalizeText } from "./quiz/utils.js";
+import { normalizeAnswer, normalizeText } from "./quiz/utils.js";
+import { mergeNumberWords } from "./quiz/number-words.js";
 import { stemmer } from "../vendor/spelling.js";
 import { Rating } from "./scheduler.js";
 
-// Number words that speech recognition may write as digits, and the other way round
-const NUMBER_WORDS = [
-  "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-  "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
-];
 const THRESHOLD_GOOD = 0.95;
 const THRESHOLD_HARD = 0.8;
 
+// Words as compared: lower case, no punctuation, and numbers as digits whether they were said or
+// typed in words or digits ("three", "3", "twenty-one", "21" all match), which speech recognition mixes
 export function words(text) {
-  return normalizeText(text)
-    .split(" ")
-    .filter(Boolean)
-    .map((word) => (/^\d+$/.test(word) && NUMBER_WORDS[Number(word)] ? NUMBER_WORDS[Number(word)] : word));
+  return normalizeAnswer(text).split(" ").filter(Boolean);
 }
 
 export function sameWord(said, expected) {
@@ -70,8 +65,15 @@ function ratingForShare(share, good = THRESHOLD_GOOD, hard = THRESHOLD_HARD) {
 // verse word missed is. Returns { share, rating, marks: [{ word, ok }] } with the verse's own words.
 export function gradeVerse(verseText, saidText) {
   const display = String(verseText || "").split(/\s+/).filter(Boolean);
-  // A display word can hold more than one spoken word ("well-pleased"), and punctuation none
-  const keep = display.flatMap((token, index) => words(token).map((word) => ({ word, index })));
+  // A display word can hold more than one spoken word ("well-pleased"), and punctuation none. A number
+  // can take several display words ("five thousand"): it is one word to match, and marks them all
+  const spoken = display.flatMap((token, index) => normalizeText(token).split(" ").filter(Boolean).map((word) => ({ word, index })));
+  const keep = [];
+  let at = 0;
+  for (const group of mergeNumberWords(spoken.map((entry) => entry.word))) {
+    keep.push({ word: group.text, indexes: spoken.slice(at, at + group.count).map((entry) => entry.index) });
+    at += group.count;
+  }
   const said = words(saidText);
   const found = alignWords(
     keep.map((entry) => entry.word),
@@ -79,7 +81,7 @@ export function gradeVerse(verseText, saidText) {
   );
   const ok = new Array(display.length).fill(true);
   keep.forEach((entry, k) => {
-    if (!found[k]) ok[entry.index] = false;
+    if (!found[k]) entry.indexes.forEach((index) => { ok[index] = false; });
   });
   const share = keep.length ? found.filter(Boolean).length / keep.length : 0;
   return { share, rating: ratingForShare(share), marks: display.map((word, index) => ({ word, ok: ok[index] })) };

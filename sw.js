@@ -1,7 +1,7 @@
 // Offline support: the app files are saved on install and served from the network when it's
 // there (so updates show up right away) and from the saved copy when it isn't. Questions and
 // verse text are kept by the app itself in IndexedDB. Bump VERSION when the file list changes.
-const VERSION = "flashcards-0.6.3";
+const VERSION = "flashcards-0.6.4";
 const FILES = [
   "./",
   "index.html",
@@ -38,6 +38,7 @@ const FILES = [
   "assets/js/quiz/answer-match.js",
   "assets/js/quiz/blank-engine.js",
   "assets/js/quiz/constants.js",
+  "assets/js/quiz/number-words.js",
   "assets/js/quiz/question-formatters.js",
   "assets/js/quiz/utils.js",
   "assets/vendor/compromise.min.js",
